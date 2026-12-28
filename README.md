@@ -21,7 +21,7 @@ Additional support for built-in filters and custom filters makes them more power
 Support for variable trees, e.g.: `{{my.tree.variable}}`
 
 #### Ruby version
-It is a port of my Ruby gem [curly_bracket_parser](https://github.com/magynhard/curly_bracket_parser), with several additional features.
+It is a port of my Ruby gem [curly_bracket_parser](https://github.com/magynhard/curly_bracket_parser).
 
 
 
