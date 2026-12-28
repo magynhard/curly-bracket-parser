@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="aIndigo" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#4338CA"/>
+    </linearGradient>
+    <linearGradient id="aViolet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <linearGradient id="aTeal" gradientUnits="userSpaceOnUse" x1="256" y1="150" x2="256" y2="362">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <filter id="aShadow" x="-12%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#0F172A" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+
+  <!-- Outer left curly brace -->
+  <g filter="url(#aShadow)">
+    <path d="M 150 96 C 102 96 96 126 96 164 L 96 206 C 96 236 82 248 56 256 C 82 264 96 276 96 306 L 96 348 C 96 386 102 416 150 416"
+          fill="none" stroke="url(#aIndigo)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Inner left curly brace -->
+    <path d="M 196 142 C 162 142 158 164 158 192 L 158 218 C 158 240 148 249 128 256 C 148 263 158 272 158 294 L 158 320 C 158 348 162 370 196 370"
+          fill="none" stroke="url(#aViolet)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Outer right curly brace -->
+    <path d="M 362 96 C 410 96 416 126 416 164 L 416 206 C 416 236 430 248 456 256 C 430 264 416 276 416 306 L 416 348 C 416 386 410 416 362 416"
+          fill="none" stroke="url(#aIndigo)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Inner right curly brace -->
+    <path d="M 316 142 C 350 142 354 164 354 192 L 354 218 C 354 240 364 249 384 256 C 364 263 354 272 354 294 L 354 320 C 354 348 350 370 316 370"
+          fill="none" stroke="url(#aViolet)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Center glowing filter pipe bar + variable/value nodes -->
+    <rect x="245" y="150" width="22" height="212" rx="11" fill="url(#aTeal)"/>
+    <circle cx="212" cy="256" r="16" fill="#F59E0B"/>
+    <circle cx="300" cy="256" r="16" fill="#14B8A6"/>
+  </g>
+</svg>

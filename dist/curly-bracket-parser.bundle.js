@@ -3,8 +3,8 @@
  *
  * Simple parser to replace variables inside templates/strings and files
  *
- * @version 1.3.5
- * @date 2024-04-22T14:14:09.502Z
+ * @version 1.4.0
+ * @date 2026-12-28T16:15:43.258Z
  * @link https://github.com/magynhard/curly-bracket-parser
  * @author Matthäus J. N. Beyrle
  * @copyright Matthäus J. N. Beyrle
@@ -13,14 +13,16 @@
 /**
  * CurlyBracketParser
  *
- * Parse variables with curly brackets within templates/strings or files
- *
- * Use filters for special cases
- *
+ * Parse variables with curly brackets within templates/strings or files.
+ * Use filters for special cases.
  */
 class CurlyBracketParser {
     /**
-     * Get the version of the used library
+     * Get the version of the used library.
+     *
+     * @example
+     * CurlyBracketParser.getVersion(); // => "1.4.0"
+     *
      * @returns {string}
      */
     static getVersion() {
@@ -31,84 +33,66 @@ class CurlyBracketParser {
     /**
      * Parse given string and replace the included variables by the given variables.
      *
-     * Given variable values of type null, undefined, NaN or Infinity are processed as empty strings.
+     * Variable values of type `null`, `undefined`, `NaN`, or `Infinity` are processed as empty strings.
+     * Nested variables are expanded recursively before applying any outer filter.
      *
-     * @param {string} string
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
+     * @example
+     * CurlyBracketParser.parse('Hello {{name}}!', { name: 'World' }); // => "Hello World!"
+     *
+     * @example
+     * CurlyBracketParser.parse('{{item|snake_case}}', { item: 'MegaSuperItem' }); // => "mega_super_item"
+     *
+     * @example
+     * CurlyBracketParser.parse('Hello {{missing}}', {}, { unresolved_vars: 'keep' }); // => "Hello {{missing}}"
+     *
+     * @example
+     * CurlyBracketParser.parse('Hello {{missing|upper}}', {}, { unresolved_vars: 'replace', replace_pattern: '##$1:$2##' }); // => "Hello ##missing:upper##"
+     *
+     * @param {string} string template string to parse
+     * @param {Object<string, *>} [variables={}] map of variable names (or nested objects) to values
+     * @param {Object|'throw'|'keep'|'replace'} [options={ unresolved_vars: 'throw', replace_pattern: '##$1##' }] parse options (or mode string for backward compatibility)
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'` (`$1` = var name, `$2` = filter)
+     * @throws {TypeError} if `string` is not a string
+     * @throws {CircularReferenceError} if variable references form a cycle
+     * @throws {UnresolvedVariablesError} if `unresolved_vars` is `'throw'` and variables remain unresolved
      * @returns {string} parsed string
      */
-    static parse(string, variables = {}, options = {unresolved_vars: "throw", replace_pattern: "##$1##"}) {
+    static parse(string, variables = {}, options = { unresolved_vars: 'throw', replace_pattern: '##$1##' }) {
         const self = CurlyBracketParser;
-        if(!Typifier.isString(string)) {
-            throw new Error(`Given parameter 'string' must be of type 'string'! It is of type ${Typifier.getType(string)}: ${string}\n`);
+        if (!Typifier.isString(string)) {
+            throw new TypeError(`Given parameter 'string' must be of type 'string'! It is of type ${Typifier.getType(string)}: ${string}\n`);
         }
-        options = options ? options : {};
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##"
-        }
-        options = Object.assign(default_options, options);
+        const opts = Object.assign(
+            { unresolved_vars: 'throw', replace_pattern: '##$1##' },
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {})
+        );
         variables = variables || {};
-        const seen = [];
-        let result_string = string;
-        if (self.isAnyVariableIncluded(string)) {
-            while (true) {
-                let circle_index = 0;
-                for (let string_var of self.variables(result_string)) {
-                    // Check for circular references
-                    const string_var_key = string_var + ':' + circle_index++;
-                    if (seen.indexOf(string_var_key) > -1) {
-                      throw new CircularReferenceError('Circular reference: ' + string_var);
-                    }
-                    seen.push(string_var_key);
 
-                    const decoded_var = self.decodeVariable(string_var);
-                    const name = !decoded_var.name && decoded_var.name !== 0 ? "''" : decoded_var.name;
-                    const filter = decoded_var.filter;
-                    let value = null;
-                    const is_single_quoted = name.startsWith("'") && name.endsWith("'");
-                    const is_double_quoted = name.startsWith('"') && name.endsWith('"');
-                    // When the name itself is quoted as string or is a number, we use it as a value itself
-                    if (is_double_quoted || is_single_quoted) {
-                        value = name.substring(1, name.length - 1);
-                    } else if (Typifier.isNumberString(name)) {
-                        value = eval(name);
-                    } else if (variables.hasOwnProperty(name) || (self._isTreeVariableString(name) && self._hasTreeProperty(variables, name))) {
-                        let current_value = null;
-                        if(self._isTreeVariableString(name)) {
-                            current_value = self._extractTreeVariable(variables, name);
-                        } else {
-                            current_value = variables[name];
-                        }
-                        // Convert empty values into empty string
-                        if(Typifier.isUndefined(current_value) || Typifier.isNaN(current_value) || Typifier.isNull(current_value) || Typifier.isInfinity(current_value)) {
-                            value = ''
-                        } else {
-                            value = current_value;
-                        }
-                    } else if (self.isRegisteredDefaultVar(name)) {
-                        value = self.processDefaultVar(name);
-                    }
-                    if (value !== null) {
-                        if (filter) value = self.processFilter(filter, value);
-                        result_string = self._replaceAll(result_string, string_var, value);
-                    }
+        if (!self.isAnyVariableIncluded(string)) {
+            return string;
+        }
+
+        let result_string = self._parseRecursive(string, variables, opts, new Set());
+
+        switch (opts.unresolved_vars) {
+            case 'throw':
+                if (self.isAnyVariableIncluded(result_string)) {
+                    throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(result_string)}`);
                 }
-                if (!(self.isAnyVariableIncluded(result_string) && self.includesOneVariableOf(Object.keys(variables), result_string))) {
-                    break;
-                }
-            }
-            switch (options.unresolved_vars) {
-                case "throw":
-                    if (self.isAnyVariableIncluded(result_string)) {
-                        throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(result_string)}`);
+                break;
+            case 'replace': {
+                const decoder = /^{{([^{}\|]*)(?:\|([^{}\|]*))?}}$/s;
+                result_string = result_string.replace(new RegExp(self.VARIABLE_REGEX.source, 'gs'), (match) => {
+                    const dm = decoder.exec(match);
+                    if (!dm) {
+                        return match;
                     }
-                    break;
-                case "replace":
-                    result_string = result_string.replace(self.VARIABLE_DECODER_REGEX, options.replace_pattern);
-                    break;
+                    const var_name = dm[1].trim();
+                    const filter_name = dm[2] !== undefined ? dm[2].trim() : '';
+                    return opts.replace_pattern.replace(/\$1|\$2/g, (token) => (token === '$1' ? var_name : filter_name));
+                });
+                break;
             }
         }
         return result_string;
@@ -117,55 +101,67 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Parse given path content and replace the included variables by the given variables
+     * Parse given file content and replace the included variables by the given variables.
      *
-     * @param {string} path to file to parse
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
-     * @param {function} options.success only affects when running inside a browser. If given, the file of the given path will be requested asynchronous and the parsed string will be passed to this function.
-     * @param {boolean} options.write write parsed content of the file directly into the file. Only available when running by node js.
-     * @returns {string|null} parsed string. In case of given 'success' parameter, the success() function will be called as callback and this function will return null instead.
+     * In Node.js, reads the file synchronously from the filesystem (and writes back when `options.write` is `true`).
+     * In a browser, issues an `XMLHttpRequest` `GET` request (synchronous unless `options.success` callback is provided).
+     *
+     * @example
+     * // Node.js
+     * CurlyBracketParser.parseFile('./template.txt', { title: 'Welcome' }); // => "Hello Welcome"
+     *
+     * @example
+     * // Browser (async)
+     * CurlyBracketParser.parseFile('/template.txt', { title: 'Welcome' }, {
+     *     success: (parsed) => console.log(parsed)
+     * }); // => null
+     *
+     * @param {string} path path or URL to file to parse
+     * @param {Object<string, *>} [variables={}] map of variable names to values
+     * @param {Object|'throw'|'keep'|'replace'} [options] parse and file options
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'`
+     * @param {function|null} [options.success=null] browser-only async callback receiving the parsed string
+     * @param {boolean} [options.write=false] Node-only flag to overwrite the file with parsed output
+     * @throws {FileNotRetrievedError} in browser when the GET request fails
+     * @returns {string|null} parsed string, or `null` when an async `success` callback is used in a browser
      */
     static parseFile(path, variables = {}, options = {
-        unresolved_vars: "throw",
-        replace_pattern: "##$1##",
+        unresolved_vars: 'throw',
+        replace_pattern: '##$1##',
         success: null,
         write: false
     }) {
         const self = CurlyBracketParser;
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##", success: null, write: false
-        }
-        options = options ? options : {};
-        options = Object.assign(default_options, options);
+        const opts = Object.assign(
+            { unresolved_vars: 'throw', replace_pattern: '##$1##', success: null, write: false },
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {})
+        );
         variables = variables || {};
         if (self._runByNode()) {
-            const fs = require("fs");
+            const fs = require('fs');
             const file_content = fs.readFileSync(path, 'utf-8').toString();
-            const parsed_content = self.parse(file_content, variables, options);
-            if (options.write) {
+            const parsed_content = self.parse(file_content, variables, opts);
+            if (opts.write) {
                 fs.writeFileSync(path, parsed_content);
             }
             return parsed_content;
         } else if (self._runByBrowser()) {
             const error_message = `Could not retrieve file '${path}' by GET.`;
-            if (options.success && typeof options.success === 'function') {
+            if (opts.success && typeof opts.success === 'function') {
                 // async
                 const request = new XMLHttpRequest();
                 request.open('GET', path, true);
-                request.onload = function (e) {
-                    if (request.readyState === 4) {
-                        if (request.status === 200) {
-                            const parsed_content = self.parse(request.responseText, variables, options);
-                            options.success(parsed_content);
-                        } else {
-                            throw new FileNotRetrievedError(error_message + "\n" + request.statusText);
-                        }
+                request.onload = function () {
+                    if (request.status === 200) {
+                        const parsed_content = self.parse(request.responseText, variables, opts);
+                        opts.success(parsed_content);
                     } else {
-                        throw new FileNotRetrievedError(error_message);
+                        throw new FileNotRetrievedError(error_message + '\n' + request.statusText);
                     }
+                };
+                request.onerror = function () {
+                    throw new FileNotRetrievedError(error_message);
                 };
                 request.send(null);
                 return null;
@@ -175,77 +171,133 @@ class CurlyBracketParser {
                 request.open('GET', path, false);
                 request.send(null);
                 if (request.status === 200) {
-                    return self.parse(request.responseText, variables, options);
+                    return self.parse(request.responseText, variables, opts);
                 } else {
-                    throw new FileNotRetrievedError(error_message + "\n" + request.statusText);
+                    throw new FileNotRetrievedError(error_message + '\n' + request.statusText);
                 }
             }
         }
+        return null;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Parse given path content and replace the included variables by the given variables
-     * Alias method of .parseFile with option write: true
+     * Parse given file content and write the parsed result back into the file.
+     * Alias of `.parseFile` with `write: true` (does not mutate the caller's `options` object).
      *
-     * Only available when running on node js (not in browser)
+     * Only available in Node.js (throws an `Error` in browsers).
      *
-     * @param {string} path to file to parse
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
-     * @returns {string|null} parsed string. In case of given 'success' parameter, the success() function will be called as callback and this function will return null instead.
+     * @example
+     * // Node.js only
+     * CurlyBracketParser.parseFileWrite('./template.txt', { title: 'Welcome' }); // => "Hello Welcome"
+     *
+     * @param {string} path path to file to parse and overwrite
+     * @param {Object<string, *>} [variables={}] map of variable names to values
+     * @param {Object|'throw'|'keep'|'replace'} [options={ unresolved_vars: 'throw', replace_pattern: '##$1##' }] parse options
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'`
+     * @throws {Error} when called in a browser
+     * @returns {string} parsed string written to the file
      */
-    static parseFileWrite(path, variables = {}, options = {unresolved_vars: "throw", replace_pattern: "##$1##"}) {
+    static parseFileWrite(path, variables = {}, options = { unresolved_vars: 'throw', replace_pattern: '##$1##' }) {
         const self = CurlyBracketParser;
-        options = options ? options : {};
-        options.write = true;
-        if (self._runByNode()) {
-            return self.parseFile(path, variables, options);
-        } else {
-            throw "This method can only be run on node js, not in browser.";
+        if (!self._runByNode()) {
+            throw new Error('This method can only be run on node js, not in browser.');
         }
+        const write_options = Object.assign(
+            {},
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {}),
+            { write: true }
+        );
+        return self.parseFile(path, variables, write_options);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Register your custom filter to the filter list
+     * Register a custom filter function.
      *
-     * @param {string} name
-     * @param {function} filter_function
-     * @param {Object} options
-     * @param {boolean} options.raise_on_exist raise exception if filter does already exist, default: true
-     * @throws {FilterAlreadyRegisteredError} if filter does already exist
+     * By default, registering a filter name that already exists (custom or built-in LuckyCase filter)
+     * throws `FilterAlreadyRegisteredError`.
+     * - Pass `{ raise_on_exist: false }` for idempotent registration (keeps the existing filter without throwing).
+     * - Pass `{ overwrite: true }` to replace an existing filter without throwing.
+     *
+     * @example
+     * CurlyBracketParser.registerFilter('shout', (val) => String(val).toUpperCase() + '!');
+     * CurlyBracketParser.parse('{{word|shout}}', { word: 'hi' }); // => "HI!"
+     *
+     * @example
+     * // Idempotent registration (keeps existing filter)
+     * CurlyBracketParser.registerFilter('shout', (val) => val, { raise_on_exist: false });
+     *
+     * @example
+     * // Explicit overwrite
+     * CurlyBracketParser.registerFilter('shout', (val) => String(val) + '!!!', { overwrite: true });
+     *
+     * @param {string} name filter name
+     * @param {function} filter_function transformation callback `(value) => result`
+     * @param {Object} [options={ raise_on_exist: true, overwrite: false }] registration options
+     * @param {boolean} [options.raise_on_exist=true] throw `FilterAlreadyRegisteredError` if filter already exists (ignored when `overwrite` is `true`)
+     * @param {boolean} [options.overwrite=false] overwrite an existing filter without throwing
+     * @throws {TypeError} if `filter_function` is not a function
+     * @throws {FilterAlreadyRegisteredError} if filter exists and neither `overwrite: true` nor `raise_on_exist: false` is set
      */
-    static registerFilter(name, filter_function, options = {raise_on_exist: true}) {
+    static registerFilter(name, filter_function, options = { raise_on_exist: true, overwrite: false }) {
         const self = CurlyBracketParser;
+        if (typeof filter_function !== 'function') {
+            throw new TypeError(`Given parameter 'filter_function' must be of type 'function'. It is of type '${typeof filter_function}'.`);
+        }
+        const opts = Object.assign({ raise_on_exist: true, overwrite: false }, options || {});
         if (self.isValidFilter(name)) {
-            throw new FilterAlreadyRegisteredError(`The given filter name '${name}' is already registered`);
-        } else {
-            if (typeof filter_function === 'function') {
+            if (opts.overwrite) {
                 self.registered_filters[name] = filter_function;
-            } else {
-                throw `Given parameter 'filter_function' must be of type 'function'. It is of type '${typeof filter_function}'.`;
+            } else if (opts.raise_on_exist !== false) {
+                throw new FilterAlreadyRegisteredError(`The given filter name '${name}' is already registered`);
             }
+        } else {
+            self.registered_filters[name] = filter_function;
         }
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Process the given value with the given filter
+     * Unregister / remove a previously registered custom filter.
      *
-     * @param {string} name of the filter to apply on the value, e.g. {{var_name|my_filter_name}}
-     * @param {string} value string to apply the specified filter on
+     * @example
+     * CurlyBracketParser.registerFilter('temp', (v) => v);
+     * CurlyBracketParser.unregisterFilter('temp'); // => true
+     * CurlyBracketParser.unregisterFilter('temp'); // => false
+     *
+     * @param {string} name name of the custom filter
+     * @returns {boolean} `true` if the custom filter existed and was removed, `false` otherwise
+     */
+    static unregisterFilter(name) {
+        const self = CurlyBracketParser;
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
+            delete self.registered_filters[name];
+            return true;
+        }
+        return false;
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Process the given value with the given filter.
+     *
+     * @example
+     * CurlyBracketParser.processFilter('snake_case', 'HelloWorld'); // => "hello_world"
+     *
+     * @param {string} name name of the filter to apply
+     * @param {*} value value to apply the filter on
      * @throws {InvalidFilterError} if the given filter name is invalid
-     * @returns {string} converted string with applied filter
+     * @returns {*} converted value with applied filter
      */
     static processFilter(name, value) {
         const self = CurlyBracketParser;
-        if (self.registered_filters[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
             return self.registered_filters[name](value);
         } else if (typeof LuckyCase !== 'undefined' && self.VALID_DEFAULT_FILTERS().includes(LuckyCase.toUpperCase(name)) && LuckyCase.isValidCaseType(LuckyCase.toUpperCase(name))) {
             return LuckyCase.convertCase(value, LuckyCase.toUpperCase(name));
@@ -258,7 +310,10 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Retrieve array with valid filters
+     * Retrieve deduplicated array with valid filter names (built-in LuckyCase filters and custom filters).
+     *
+     * @example
+     * CurlyBracketParser.validFilters().includes('snake_case'); // => true
      *
      * @returns {Array<string>}
      */
@@ -266,96 +321,119 @@ class CurlyBracketParser {
         const self = CurlyBracketParser;
         const default_filters = self.VALID_DEFAULT_FILTERS();
         const registered_filters = Object.keys(self.registered_filters);
-        const default_filters_lower_case = self.VALID_DEFAULT_FILTERS().map((e) => {
-            return e.toLocaleLowerCase();
-        });
-        return default_filters.concat(registered_filters).concat(default_filters_lower_case);
+        const default_filters_lower_case = default_filters.map((e) => e.toLocaleLowerCase());
+        return Array.from(new Set(default_filters.concat(registered_filters).concat(default_filters_lower_case)));
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if a given filter is valid
+     * Check if a given filter name is valid (registered custom filter or case-insensitive LuckyCase default filter).
      *
-     * @param {string} name
-     * @returns {boolean} true if filter exists, otherwise false
+     * @example
+     * CurlyBracketParser.isValidFilter('snake_case'); // => true
+     * CurlyBracketParser.isValidFilter('Snake_Case'); // => true
+     * CurlyBracketParser.isValidFilter('nonexistent'); // => false
+     *
+     * @param {string} name filter name to check
+     * @returns {boolean} `true` if filter exists, otherwise `false`
      */
     static isValidFilter(name) {
         const self = CurlyBracketParser;
-        return self.validFilters().includes(name);
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
+            return true;
+        }
+        return typeof LuckyCase !== 'undefined' && self.VALID_DEFAULT_FILTERS().includes(LuckyCase.toUpperCase(name));
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Register a default variable to be replaced automatically by the given block value in future
-     * If the variable exists already, it will throw an VariableAlreadyRegisteredError
+     * Register a default variable whose function is evaluated automatically when not overridden by `variables`.
+     * If the variable already exists and `overwrite` is not `true`, throws `VariableAlreadyRegisteredError`.
      *
-     * @param {string} name of the default var
+     * @example
+     * CurlyBracketParser.registerDefaultVar('app_version', () => '1.0.0');
+     * CurlyBracketParser.parse('v{{app_version}}'); // => "v1.0.0"
+     *
+     * @example
+     * CurlyBracketParser.registerDefaultVar('app_version', () => '2.0.0', { overwrite: true });
+     * CurlyBracketParser.parse('v{{app_version}}'); // => "v2.0.0"
+     *
+     * @param {string} name name of the default variable
      * @param {function} var_function function returning the variable value
-     * @param {Object} options
-     * @param {boolean} options.overwrite explicitly overwrite an existing default var without throwing an execption
-     * @returns {function} var_function
+     * @param {Object} [options={ overwrite: false }] registration options
+     * @param {boolean} [options.overwrite=false] explicitly overwrite an existing default var without throwing
+     * @throws {TypeError} if `var_function` is not a function
+     * @throws {VariableAlreadyRegisteredError} if variable already exists and `overwrite` is not `true`
+     * @returns {function} `var_function`
      */
-    static registerDefaultVar(name, var_function, options = {overwrite: false}) {
+    static registerDefaultVar(name, var_function, options = { overwrite: false }) {
         const self = CurlyBracketParser;
-        options = options ? options : {};
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##"
+        if (typeof var_function !== 'function') {
+            throw new TypeError(`Given parameter 'var_function' must be of type 'function'. It is of type '${typeof var_function}'.`);
         }
-        options = Object.assign(default_options, options);
-        if (self.isRegisteredDefaultVar(name) && options.overwrite === false) {
+        const opts = Object.assign({ overwrite: false }, options || {});
+        if (self.isRegisteredDefaultVar(name) && !opts.overwrite) {
             const error_message = `The given variable name '${name}' is already registered. If you want to override that variable explicitly, use option 'overwrite: true'!`;
-            throw new VariableAlreadyRegisteredError(error_message)
-        } else {
-            if (typeof var_function === 'function') {
-                return self.registered_default_vars[name] = var_function;
-            } else {
-                throw `Given parameter 'var_function' must be of type 'function'. It is of type '${typeof var_function}'.`;
-            }
+            throw new VariableAlreadyRegisteredError(error_message);
         }
+        self.registered_default_vars[name] = var_function;
+        return var_function;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return the given default variable by returning the result of its function
+     * Return the current value of a registered default variable by invoking its callback.
      *
-     * @param {string} name
-     * @returns {string} the result of the given default variable function
+     * @example
+     * CurlyBracketParser.registerDefaultVar('greeting', () => 'hello');
+     * CurlyBracketParser.processDefaultVar('greeting'); // => "hello"
+     *
+     * @param {string} name name of the registered default variable
+     * @throws {InvalidVariableError} if the default variable is not registered
+     * @returns {*} the result of the registered default variable function
      */
     static processDefaultVar(name) {
         const self = CurlyBracketParser;
-        if (self.registered_default_vars[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_default_vars, name)) {
             return self.registered_default_vars[name]();
-        } else {
-            const error_message = `Invalid default variable '${name}'. Valid registered default variables are: ${Object.keys(self.registered_default_vars).join(' ')}`;
-            throw new InvalidVariableError(error_message);
         }
+        const error_message = `Invalid default variable '${name}'. Valid registered default variables are: ${Object.keys(self.registered_default_vars).join(' ')}`;
+        throw new InvalidVariableError(error_message);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Unregister / remove an existing default variable
+     * Unregister / remove an existing default variable.
      *
-     * @param {string} name of the variable
-     * @returns {boolean} true if variable existed and was unregistered, false if it didn't exist
+     * @example
+     * CurlyBracketParser.registerDefaultVar('temp', () => 'val');
+     * CurlyBracketParser.unregisterDefaultVar('temp'); // => true
+     * CurlyBracketParser.unregisterDefaultVar('temp'); // => false
+     *
+     * @param {string} name name of the variable
+     * @returns {boolean} `true` if variable existed and was unregistered, `false` otherwise
      */
     static unregisterDefaultVar(name) {
         const self = CurlyBracketParser;
-        if (self.registered_default_vars[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_default_vars, name)) {
             delete self.registered_default_vars[name];
             return true;
-        } else {
-            return false;
         }
+        return false;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return an array of registered default variables
+     * Return an array of registered default variable names.
+     *
+     * @example
+     * CurlyBracketParser.registerDefaultVar('env', () => 'prod');
+     * CurlyBracketParser.registeredDefaultVars(); // => ["env"]
      *
      * @returns {Array<string>}
      */
@@ -367,26 +445,31 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if the given variable is a registered default variable
+     * Check if the given variable is a registered default variable.
      *
-     * @param {string} name of the variable
-     * @returns {boolean} true if variable is registered, otherwise false
+     * @example
+     * CurlyBracketParser.registerDefaultVar('env', () => 'prod');
+     * CurlyBracketParser.isRegisteredDefaultVar('env'); // => true
+     * CurlyBracketParser.isRegisteredDefaultVar('other'); // => false
+     *
+     * @param {string} name name of the variable
+     * @returns {boolean} `true` if variable is registered, otherwise `false`
      */
     static isRegisteredDefaultVar(name) {
         const self = CurlyBracketParser;
-        return self.registeredDefaultVars().includes(name);
+        return Object.prototype.hasOwnProperty.call(self.registered_default_vars, name);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return a object containing separated name and filter of a variable
+     * Return an object containing separated `name` and `filter` of a single variable token.
      *
      * @example
-     #   '{{var_name|filter_name}}' => { name: 'var_name', filter: 'filter_name' }
+     * CurlyBracketParser.decodeVariable('{{var_name|filter_name}}'); // => { name: 'var_name', filter: 'filter_name' }
      *
-     * @param {string} variable string to scan
-     * @returns {Object} name, filter
+     * @param {string} variable variable token string to decode
+     * @returns {{ name: string, filter: (string|null) }|undefined} decoded variable object, or `undefined` if none matched
      */
     static decodeVariable(variable) {
         const self = CurlyBracketParser;
@@ -396,25 +479,24 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Scans the given url for variables with pattern '{{var|optional_filter}}'
+     * Scan the given string for variables matching `{{var|optional_filter}}` and return their decoded names and filters.
      *
      * @example
-     #   'The variable {{my_var|my_filter}} is inside this string' => [{ name: "my_var", filter: "my_filter"}]
+     * CurlyBracketParser.decodedVariables('The {{my_var|my_filter}} is here'); // => [{ name: 'my_var', filter: 'my_filter' }]
      *
-     * @param {string} string to scan
-     * @returns {Array<Object>} array of variable names and its filters
+     * @param {string} string string to scan
+     * @returns {Array<{ name: string, filter: (string|null) }>} array of decoded variable objects
      */
     static decodedVariables(string) {
         const self = CurlyBracketParser;
-        let variables = [];
-        self.VARIABLE_DECODER_REGEX.lastIndex = 0;
+        const variables = [];
+        const decoder = new RegExp(self.VARIABLE_DECODER_REGEX.source, 'gsm');
         while (true) {
-            const res = self.VARIABLE_DECODER_REGEX.exec(string);
+            const res = decoder.exec(string);
             if (res) {
-                let val = {name: res[1].trim(), filter: res[2].trim() !== '' ? res[2].trim() : null};
-                variables.push(val);
+                const raw_filter = res[2] !== undefined ? res[2].trim() : '';
+                variables.push({ name: res[1].trim(), filter: raw_filter !== '' ? raw_filter : null });
             } else {
-                self.VARIABLE_DECODER_REGEX.lastIndex = 0;
                 break;
             }
         }
@@ -424,41 +506,53 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Scans the given url for variables with pattern '{{var|optional_filter}}'
+     * Scan the given string for raw variable tokens matching `{{...}}`.
      *
-     * @param {string} string to scan
-     * @returns {Array<string>} array of variable names and its filters
+     * @example
+     * CurlyBracketParser.variables('Hello {{name|pascal_case}} and {{age}}'); // => ["{{name|pascal_case}}", "{{age}}"]
+     * CurlyBracketParser.variables('No vars here'); // => []
+     *
+     * @param {string} string string to scan
+     * @returns {Array<string>} array of raw variable tokens (empty array when none match)
      */
     static variables(string) {
         const self = CurlyBracketParser;
-        return string.match(self.VARIABLE_REGEX).flat();
+        return string.match(self.VARIABLE_REGEX) || [];
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if any variable is included in the given string
+     * Check if any variable token is included in the given string.
      *
-     * @param {string} string name of variable to check for
-     * @returns {boolean} true if any variable is included in the given string, otherwise false
+     * @example
+     * CurlyBracketParser.isAnyVariableIncluded('Hello {{name}}'); // => true
+     * CurlyBracketParser.isAnyVariableIncluded('Hello world'); // => false
+     *
+     * @param {string} string string to inspect
+     * @returns {boolean} `true` if any variable is included, otherwise `false`
      */
     static isAnyVariableIncluded(string) {
         const self = CurlyBracketParser;
-        return string.match(self.VARIABLE_REGEX) !== null
+        return string.match(self.VARIABLE_REGEX) !== null;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if one of the given variable names is included in the given string
+     * Check if at least one of the given variable names is included in the given string.
      *
-     * @param variable_names
-     * @param {string} string name of variable to check for
-     * @returns {boolean} true if one given variable name is included in given the string, otherwise false
+     * @example
+     * CurlyBracketParser.includesOneVariableOf(['name', 'id'], 'Hello {{name}}'); // => true
+     * CurlyBracketParser.includesOneVariableOf(['age'], 'Hello {{name}}'); // => false
+     *
+     * @param {Array<string>} variable_names candidate variable names to check
+     * @param {string} string string to inspect
+     * @returns {boolean} `true` if one of `variable_names` is included, otherwise `false`
      */
     static includesOneVariableOf(variable_names, string) {
         const self = CurlyBracketParser;
-        for (let val of self.decodedVariables(string)) {
+        for (const val of self.decodedVariables(string)) {
             if (variable_names.includes(val.name)) {
                 return true;
             }
@@ -469,36 +563,146 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Replace all search matches with replace variable
+     * Single-pass recursive parser tracking active variables per call branch for cycle detection.
+     *
+     * @param {string} string
+     * @param {Object<string, *>} variables
+     * @param {{ unresolved_vars: string, replace_pattern: string }} opts
+     * @param {Set<string>} active_vars
+     * @returns {string}
+     * @private
+     */
+    static _parseRecursive(string, variables, opts, active_vars) {
+        const self = CurlyBracketParser;
+        if (!self.isAnyVariableIncluded(string)) {
+            return string;
+        }
+        const single_decoder = /^{{([^{}\|]*)(?:\|([^{}\|]*))?}}$/s;
+        return string.replace(new RegExp(self.VARIABLE_REGEX.source, 'gs'), (match) => {
+            const decoded_match = single_decoder.exec(match);
+            if (!decoded_match) {
+                return match;
+            }
+            const raw_name = decoded_match[1].trim();
+            const raw_filter = decoded_match[2] !== undefined ? decoded_match[2].trim() : '';
+            const filter = raw_filter !== '' ? raw_filter : null;
+            const name = raw_name === '' ? "''" : raw_name;
+
+            let value = null;
+            let resolved = false;
+            let cycle_key = null;
+
+            if (name.length >= 2 && ((name.startsWith("'") && name.endsWith("'")) || (name.startsWith('"') && name.endsWith('"')))) {
+                value = name.substring(1, name.length - 1);
+                resolved = true;
+            } else if (self._isNumberLiteral(name)) {
+                value = Number(name.replace(/_/g, ''));
+                resolved = true;
+            } else if (Object.prototype.hasOwnProperty.call(variables, name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(variables[name]);
+                resolved = true;
+            } else if (self._isTreeVariableString(name) && self._hasTreeProperty(variables, name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(self._extractTreeVariable(variables, name));
+                resolved = true;
+            } else if (self.isRegisteredDefaultVar(name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(self.processDefaultVar(name));
+                resolved = true;
+            }
+
+            if (!resolved) {
+                return match;
+            }
+
+            if (cycle_key !== null) {
+                if (active_vars.has(cycle_key)) {
+                    throw new CircularReferenceError('Circular reference: ' + match);
+                }
+                if (typeof value === 'string' && self.isAnyVariableIncluded(value)) {
+                    active_vars.add(cycle_key);
+                    try {
+                        value = self._parseRecursive(value, variables, opts, active_vars);
+                    } finally {
+                        active_vars.delete(cycle_key);
+                    }
+                    if (opts.unresolved_vars === 'throw' && self.isAnyVariableIncluded(value)) {
+                        throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(value)}`);
+                    }
+                }
+            }
+
+            if (filter) {
+                value = self.processFilter(filter, value);
+            }
+            return (value === undefined || value === null) ? '' : String(value);
+        });
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Check if `name` is a valid embedded numeric literal (decimal, underscore-separated, or hex) without using `eval()`.
+     *
+     * @param {string} name
+     * @returns {boolean}
+     * @private
+     */
+    static _isNumberLiteral(name) {
+        return /^(?:(?:0|[1-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*|0[xX][0-9A-Fa-f]+)$/.test(name);
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Convert empty sentinel values (`undefined`, `NaN`, `null`, `Infinity`) into `''`.
+     *
+     * @param {*} value
+     * @returns {*}
+     * @private
+     */
+    static _normalizeEmptyValue(value) {
+        if (Typifier.isUndefined(value) || Typifier.isNaN(value) || Typifier.isNull(value) || Typifier.isInfinity(value)) {
+            return '';
+        }
+        return value;
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Replace all search matches with replace variable.
      *
      * @param {string} string
      * @param {string} search
-     * @param {string} replace
+     * @param {*} replace
      * @returns {string} resulting string
      * @private
      */
     static _replaceAll(string, search, replace) {
-        return string.split(search).join(replace);
+        const replacement = (replace === undefined || replace === null) ? '' : String(replace);
+        return string.split(search).join(replacement);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if this javascript is running in node js
+     * Check if this JavaScript is running in Node.js.
      *
-     * @returns {boolean} true if running with node js (not browser)
+     * @returns {boolean} `true` if running in Node.js (not browser)
      * @private
      */
     static _runByNode() {
-        return (typeof module !== 'undefined' && module.exports);
+        return Boolean(typeof module !== 'undefined' && module.exports);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if this javascript is running in a browser
+     * Check if this JavaScript is running in a browser.
      *
-     * @returns {boolean} true if running with browser
+     * @returns {boolean} `true` if running in a browser
      * @private
      */
     static _runByBrowser() {
@@ -510,63 +714,74 @@ class CurlyBracketParser {
 
     /**
      * Check if the given string is a valid tree variable string.
-     * That means it must include at least one dot, that must be prepended and appended by a character.
-     *
-     * @example
-     *  "person.data.first_name"
-     *  => true
+     * Must include at least one dot preceded and followed by non-dot characters.
      *
      * @param {string} name
-     * @param {{ throw_error_on_false: boolean }} options
+     * @param {{ throw_error_on_false: boolean }} [options={ throw_error_on_false: false }]
      * @returns {boolean}
      * @private
      */
     static _isTreeVariableString(name, options = { throw_error_on_false: false }) {
-        const tree_variable_string_regex = /^[^\.]([^\.]*\.[^\.]+)+$/i;
-        const is_valid = !!name.trim().match(tree_variable_string_regex);
-        if(!is_valid && options && options.throw_error_on_false) {
+        const is_valid = /^[^.]+(\.[^.]+)+$/.test(name.trim());
+        if (!is_valid && options && options.throw_error_on_false) {
             throw new InvalidTreeVariableStringError(name);
         }
         return is_valid;
     }
 
+    //----------------------------------------------------------------------------------------------------
+
     /**
-     * Extract variable value by tree variable string
-     *
-     * @example
-     * function ({person: { data: { first_name: 'John'}}}, 'person.data.first_name')
-     *  => 'John'
+     * Safely look up a nested tree property without throwing on missing paths or `null`/`undefined`/`Object.create(null)` values.
      *
      * @param {Object} variables
      * @param {string} name
-     * @returns {any}
+     * @returns {{ found: boolean, value: * }}
+     * @private
+     */
+    static _lookupTreeProperty(variables, name) {
+        const self = CurlyBracketParser;
+        const trimmed = name.trim();
+        self._isTreeVariableString(trimmed, { throw_error_on_false: true });
+        const levels = trimmed.split('.');
+        let dig_value = variables;
+        for (let i = 0; i < levels.length; ++i) {
+            if (dig_value === null || dig_value === undefined || (typeof dig_value !== 'object' && typeof dig_value !== 'function')) {
+                return { found: false, value: undefined };
+            }
+            if (!Object.prototype.hasOwnProperty.call(dig_value, levels[i])) {
+                return { found: false, value: undefined };
+            }
+            dig_value = dig_value[levels[i]];
+        }
+        return { found: true, value: dig_value };
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Extract variable value by tree variable string.
+     *
+     * @param {Object} variables
+     * @param {string} name
+     * @throws {InvalidTreeVariableStringError} if `name` is not a valid tree variable path
+     * @throws {TreeVariableNotFoundError} if the tree variable does not exist
+     * @returns {*}
      * @private
      */
     static _extractTreeVariable(variables, name) {
         const self = CurlyBracketParser;
-        self._isTreeVariableString(name, { throw_error_on_false: true });
-        const levels = name.split('.');
-        let dig_value = variables;
-        for(let i = 0; i < levels.length; ++i) {
-            if(dig_value.hasOwnProperty(levels[i])) {
-                dig_value = dig_value[levels[i]];
-            } else {
-                throw new TreeVariableNotFoundError(`Tree variable not found: '${name}'`);
-            }
+        const result = self._lookupTreeProperty(variables, name);
+        if (!result.found) {
+            throw new TreeVariableNotFoundError(`Tree variable not found: '${name}'`);
         }
-        return dig_value;
+        return result.value;
     }
 
+    //----------------------------------------------------------------------------------------------------
+
     /**
-     * Check if the given tree property is defined
-     *
-     * @example
-     *   ({ first: { second: 123 } }, 'first.second')
-     *   => true
-     *
-     * @example
-     *  ({ first: { second: 123 } }, 'first.does.not.exist')
-     *   => false
+     * Check if the given tree property is defined.
      *
      * @param {Object} variables
      * @param {string} name
@@ -575,17 +790,7 @@ class CurlyBracketParser {
      */
     static _hasTreeProperty(variables, name) {
         const self = CurlyBracketParser;
-        self._isTreeVariableString(name, { throw_error_on_false: true });
-        try {
-            self._extractTreeVariable(variables, name);
-            return true;
-        } catch(e) {
-            if(e instanceof TreeVariableNotFoundError) {
-                return false;
-            } else {
-                throw e;
-            }
-        }
+        return self._lookupTreeProperty(variables, name).found;
     }
 }
 
@@ -593,13 +798,13 @@ class CurlyBracketParser {
  * @type {string}
  * @private
  */
-CurlyBracketParser._version = "1.3.5";
+CurlyBracketParser._version = '1.4.0';
 
 CurlyBracketParser.registered_filters = {};
 CurlyBracketParser.registered_default_vars = {};
 
 // constants for formats
-CurlyBracketParser.VARIABLE_DECODER_REGEX = /{{([^{}\|]*)\|?([^{}\|]*)}}/gsm;
+CurlyBracketParser.VARIABLE_DECODER_REGEX = /{{([^{}\|]*)(?:\|([^{}\|]*))?}}/gsm;
 CurlyBracketParser.VARIABLE_REGEX = /{{[^{}]*}}/gsm;
 CurlyBracketParser.VALID_DEFAULT_FILTERS = () => {
     if (typeof LuckyCase !== 'undefined') {
@@ -607,9 +812,17 @@ CurlyBracketParser.VALID_DEFAULT_FILTERS = () => {
     } else {
         return [];
     }
+};
+
+
+
+
+class CircularReferenceError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "CircularReferenceError";
+    }
 }
-
-
 
 
 class FileNotRetrievedError extends Error {
@@ -680,8 +893,8 @@ class VariableAlreadyRegisteredError extends Error {
  *
  * The lucky javascript library to identify and convert strings from any letter case to another
  *
- * @version 1.1.8
- * @date 2022-06-01T14:11:18.231Z
+ * @version 1.2.0
+ * @date 2026-12-28T12:30:01.896Z
  * @link https://github.com/magynhard/lucky-case
  * @author Matthäus J. N. Beyrle
  * @copyright Matthäus J. N. Beyrle
@@ -696,6 +909,10 @@ class VariableAlreadyRegisteredError extends Error {
 class LuckyCase {
     /**
      * Get the version of the used library
+     *
+     * @example
+     * LuckyCase.getVersion(); // => '1.2.0'
+     *
      * @returns {string}
      */
     static getVersion() {
@@ -713,6 +930,11 @@ class LuckyCase {
      *
      * If you want to check explicitly for one case, use its check method,
      * e.g. isSnakeCase() for SNAKE_CASE, etc...
+     *
+     * @example
+     * LuckyCase.case('snake_case_string');  // => 'SNAKE_CASE'
+     * LuckyCase.case('_snake_case', false); // => null
+     * LuckyCase.case('invalid$string');     // => null
      *
      * @param {string} string
      * @param {boolean} allow_prefixed_underscores
@@ -741,6 +963,11 @@ class LuckyCase {
 
     /**
      * Get types of cases of string (keys of LuckyCase.CASES)
+     *
+     * @example
+     * LuckyCase.cases('validformultiple');   // => ['SNAKE_CASE', 'CAMEL_CASE', 'DASH_CASE', 'WORD_CASE']
+     * LuckyCase.cases('_lotofcases', false); // => null
+     * LuckyCase.cases('invalid$string');     // => null
      *
      * @param {string} string
      * @param {boolean} allow_prefixed_underscores
@@ -778,6 +1005,11 @@ class LuckyCase {
     /**
      * Convert a string into the given case type
      *
+     * @example
+     * LuckyCase.convertCase('some_snake', 'PASCAL_CASE');        // => 'SomeSnake'
+     * LuckyCase.convertCase('some_snake', 'dash_case');          // => 'some-snake'
+     * LuckyCase.convertCase('_some_snake', 'CAMEL_CASE', false); // => 'someSnake'
+     *
      * @param {string} string to convert
      * @param {string} case_type can be UPPER_CASE or lower_case, e.g. 'SNAKE_CASE' or 'snake_case'
      * @param {boolean} preserve_prefixed_underscores
@@ -796,6 +1028,10 @@ class LuckyCase {
     /**
      * Check if given case type is a valid case type
      *
+     * @example
+     * LuckyCase.isValidCaseType('SNAKE_CASE'); // => true
+     * LuckyCase.isValidCaseType('APPLE_CASE'); // => false
+     *
      * @param {string} case_type to check
      * @returns {boolean}
      */
@@ -810,6 +1046,10 @@ class LuckyCase {
 
     /**
      * Check if the string matches any of the available cases
+     *
+     * @example
+     * LuckyCase.isValidCaseString('validString');   // => true
+     * LuckyCase.isValidCaseString('1nV4lid$tring'); // => false
      *
      * @param {string} string to check
      * @returns {boolean}
@@ -827,8 +1067,9 @@ class LuckyCase {
      * Convert all characters inside the string
      * into upper case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS-ISANEXAMPLE_STRING'
+     * @example
+     * LuckyCase.toUpperCase('this-isAnExample_string'); // => 'THIS-ISANEXAMPLE_STRING'
+     * LuckyCase.toUpperCase('straße');                  // => 'STRASSE'
      *
      * @param {string} string to convert
      * @returns {string}
@@ -839,6 +1080,10 @@ class LuckyCase {
 
     /**
      * Check if all characters inside the string are upper case
+     *
+     * @example
+     * LuckyCase.isUpperCase('UPPER50984'); // => true
+     * LuckyCase.isUpperCase('Upper');      // => false
      *
      * @param {string} string to check
      * @returns {boolean}
@@ -856,8 +1101,9 @@ class LuckyCase {
      * Convert all characters inside the string
      * into lower case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'this-isanexample_string'
+     * @example
+     * LuckyCase.toLowerCase('this-isAnExample_string'); // => 'this-isanexample_string'
+     * LuckyCase.toLowerCase('ÄÖÜ');                     // => 'äöü'
      *
      * @param {string} string to convert
      * @returns {string}
@@ -868,6 +1114,10 @@ class LuckyCase {
 
     /**
      * Check if all characters inside the string are lower case
+     *
+     * @example
+     * LuckyCase.isLowerCase('lower_cheese'); // => true
+     * LuckyCase.isLowerCase('Lower');        // => false
      *
      * @param {string} string to check
      * @returns {boolean}
@@ -885,8 +1135,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into snake case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'this_is_an_example_string'
+     * @example
+     * LuckyCase.toSnakeCase('this-isAnExample_string'); // => 'this_is_an_example_string'
+     * LuckyCase.toSnakeCase('_ExampleString');          // => '_example_string'
+     * LuckyCase.toSnakeCase('_ExampleString', false);   // => 'example_string'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -905,6 +1157,10 @@ class LuckyCase {
 
     /**
      * Check if the string is snake case
+     *
+     * @example
+     * LuckyCase.isSnakeCase('valid_snake_case');   // => true
+     * LuckyCase.isSnakeCase('_snake_case', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -925,8 +1181,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into upper snake case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS_IS_AN_EXAMPLE_STRING'
+     * @example
+     * LuckyCase.toUpperSnakeCase('this-isAnExample_string'); // => 'THIS_IS_AN_EXAMPLE_STRING'
+     * LuckyCase.toUpperSnakeCase('_ExampleString');          // => '_EXAMPLE_STRING'
+     * LuckyCase.toUpperSnakeCase('_ExampleString', false);   // => 'EXAMPLE_STRING'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -945,6 +1203,10 @@ class LuckyCase {
 
     /**
      * Check if the string is upper snake case
+     *
+     * @example
+     * LuckyCase.isUpperSnakeCase('UPPER_SNAKE');        // => true
+     * LuckyCase.isUpperSnakeCase('_UPPER_SNAKE', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -969,11 +1231,13 @@ class LuckyCase {
      * Convert the given string from any case
      * into pascal case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'ThisIsAnExampleString'
+     * @example
+     * LuckyCase.toPascalCase('this-isAnExample_string'); // => 'ThisIsAnExampleString'
+     * LuckyCase.toPascalCase('_example_string');         // => '_ExampleString'
+     * LuckyCase.toPascalCase('_example_string', false);  // => 'ExampleString'
      *
-     * @param string to convert
-     * @param preserve_prefixed_underscores
+     * @param {string} string to convert
+     * @param {boolean} preserve_prefixed_underscores
      * @returns {string}
      */
     static toPascalCase(string, preserve_prefixed_underscores = true) {
@@ -989,6 +1253,10 @@ class LuckyCase {
 
     /**
      * Check if the string is upper pascal case
+     *
+     * @example
+     * LuckyCase.isPascalCase('PascalCase');         // => true
+     * LuckyCase.isPascalCase('_PascalCase', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1013,8 +1281,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into camel case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'thisIsAnExampleString'
+     * @example
+     * LuckyCase.toCamelCase('this-isAnExample_string'); // => 'thisIsAnExampleString'
+     * LuckyCase.toCamelCase('_example_string');         // => '_exampleString'
+     * LuckyCase.toCamelCase('_example_string', false);  // => 'exampleString'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1033,6 +1303,10 @@ class LuckyCase {
 
     /**
      * Check if the string is camel case
+     *
+     * @example
+     * LuckyCase.isCamelCase('toCamelCase');         // => true
+     * LuckyCase.isCamelCase('_toCamelCase', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1057,8 +1331,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into dash case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'this-is-an-example-string'
+     * @example
+     * LuckyCase.toDashCase('this-isAnExample_string'); // => 'this-is-an-example-string'
+     * LuckyCase.toDashCase('_ExampleString');          // => '_example-string'
+     * LuckyCase.toDashCase('_ExampleString', false);   // => 'example-string'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1077,6 +1353,10 @@ class LuckyCase {
 
     /**
      * Check if the string is dash case
+     *
+     * @example
+     * LuckyCase.isDashCase('dash-case');         // => true
+     * LuckyCase.isDashCase('_dash-case', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1097,8 +1377,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into upper dash case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS-IS-AN-EXAMPLE-STRING'
+     * @example
+     * LuckyCase.toUpperDashCase('this-isAnExample_string'); // => 'THIS-IS-AN-EXAMPLE-STRING'
+     * LuckyCase.toUpperDashCase('_ExampleString');          // => '_EXAMPLE-STRING'
+     * LuckyCase.toUpperDashCase('_ExampleString', false);   // => 'EXAMPLE-STRING'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1112,6 +1394,10 @@ class LuckyCase {
 
     /**
      * Check if the string is upper dash case
+     *
+     * @example
+     * LuckyCase.isUpperDashCase('DASH-CASE');         // => true
+     * LuckyCase.isUpperDashCase('_DASH-CASE', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1136,8 +1422,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into train case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'This-Is-An-Example-String'
+     * @example
+     * LuckyCase.toTrainCase('this-isAnExample_string'); // => 'This-Is-An-Example-String'
+     * LuckyCase.toTrainCase('_example_string');         // => '_Example-String'
+     * LuckyCase.toTrainCase('_example_string', false);  // => 'Example-String'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1156,6 +1444,10 @@ class LuckyCase {
 
     /**
      * Check if the string is train case
+     *
+     * @example
+     * LuckyCase.isTrainCase('Train-Case');         // => true
+     * LuckyCase.isTrainCase('_Train-Case', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1180,8 +1472,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into word case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'this is an example string'
+     * @example
+     * LuckyCase.toWordCase('this-isAnExample_string'); // => 'this is an example string'
+     * LuckyCase.toWordCase('_ExampleString');          // => '_example string'
+     * LuckyCase.toWordCase('_ExampleString', false);   // => 'example string'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1201,8 +1495,12 @@ class LuckyCase {
     /**
      * Check if the string is word case
      *
+     * @example
+     * LuckyCase.isWordCase('word case');         // => true
+     * LuckyCase.isWordCase('_word case', false); // => false
+     *
      * @param {string} string to check
-     * @param allow_prefixed_underscores
+     * @param {boolean} allow_prefixed_underscores
      * @returns {boolean}
      */
     static isWordCase(string, allow_prefixed_underscores = true) {
@@ -1220,8 +1518,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into upper word case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS IS AN EXAMPLE STRING'
+     * @example
+     * LuckyCase.toUpperWordCase('this-isAnExample_string'); // => 'THIS IS AN EXAMPLE STRING'
+     * LuckyCase.toUpperWordCase('_ExampleString');          // => '_EXAMPLE STRING'
+     * LuckyCase.toUpperWordCase('_ExampleString', false);   // => 'EXAMPLE STRING'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1241,8 +1541,12 @@ class LuckyCase {
     /**
      * Check if the string is upper word case
      *
-     * @param string to check
-     * @param allow_prefixed_underscores
+     * @example
+     * LuckyCase.isUpperWordCase('UPPER WORD CASE');    // => true
+     * LuckyCase.isUpperWordCase('_UPPER WORD', false); // => false
+     *
+     * @param {string} string to check
+     * @param {boolean} allow_prefixed_underscores
      * @returns {boolean}
      */
     static isUpperWordCase(string, allow_prefixed_underscores = true) {
@@ -1260,8 +1564,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into capital word case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'This Is An Example String'
+     * @example
+     * LuckyCase.toCapitalWordCase('this-isAnExample_string'); // => 'This Is An Example String'
+     * LuckyCase.toCapitalWordCase('_example_string');         // => '_Example String'
+     * LuckyCase.toCapitalWordCase('_example_string', false);  // => 'Example String'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1280,6 +1586,10 @@ class LuckyCase {
 
     /**
      * Check if the string is capital word case
+     *
+     * @example
+     * LuckyCase.isCapitalWordCase('Capital Word Case');    // => true
+     * LuckyCase.isCapitalWordCase('_Capital Word', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1304,8 +1614,10 @@ class LuckyCase {
      * Convert the given string from any case
      * into sentence case
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'This is an example string'
+     * @example
+     * LuckyCase.toSentenceCase('this-isAnExample_string'); // => 'This is an example string'
+     * LuckyCase.toSentenceCase('_example_string');         // => '_Example string'
+     * LuckyCase.toSentenceCase('_example_string', false);  // => 'Example string'
      *
      * @param {string} string to convert
      * @param {boolean} preserve_prefixed_underscores
@@ -1324,6 +1636,10 @@ class LuckyCase {
 
     /**
      * Check if the string is sentence case
+     *
+     * @example
+     * LuckyCase.isSentenceCase('Sentence case string');  // => true
+     * LuckyCase.isSentenceCase('_Sentence case', false); // => false
      *
      * @param {string} string to check
      * @param {boolean} allow_prefixed_underscores
@@ -1346,6 +1662,11 @@ class LuckyCase {
 
     /**
      * Convert the first character to capital
+     *
+     * @example
+     * LuckyCase.toCapital('example');        // => 'Example'
+     * LuckyCase.toCapital('_example');       // => '_example'
+     * LuckyCase.toCapital('_example', true); // => '_Example'
      *
      * @param {string} string to convert
      * @param {boolean} skip_prefixed_underscores
@@ -1373,6 +1694,10 @@ class LuckyCase {
     /**
      * Convert the first character to capital
      *
+     * @example
+     * LuckyCase.capitalize('exAmple');        // => 'ExAmple'
+     * LuckyCase.capitalize('_exAmple', true); // => '_ExAmple'
+     *
      * @param {string} string to convert
      * @param {boolean} skip_prefixed_underscores
      * @returns {string}
@@ -1384,6 +1709,10 @@ class LuckyCase {
 
     /**
      * Check if the strings first character is a capital letter
+     *
+     * @example
+     * LuckyCase.isCapital('Some');        // => true
+     * LuckyCase.isCapital('_some', true); // => false
      *
      * @param {string} string
      * @param {boolean} skip_prefixed_underscores
@@ -1403,6 +1732,11 @@ class LuckyCase {
     /**
      * Check if the strings first character is a capital letter
      *
+     * @example
+     * LuckyCase.isCapitalized('Some');        // => true
+     * LuckyCase.isCapitalized('some');        // => false
+     * LuckyCase.isCapitalized('_Some', true); // => true
+     *
      * @param {string} string
      * @param {boolean} skip_prefixed_underscores
      * @returns {boolean}
@@ -1414,6 +1748,10 @@ class LuckyCase {
 
     /**
      * Convert the first character to lower case
+     *
+     * @example
+     * LuckyCase.decapitalize('ExAmple');        // => 'exAmple'
+     * LuckyCase.decapitalize('_ExAmple', true); // => '_exAmple'
      *
      * @param {string} string to convert
      * @param {boolean} skip_prefixed_underscores
@@ -1441,6 +1779,11 @@ class LuckyCase {
     /**
      * Check if the strings first character is a lower case letter
      *
+     * @example
+     * LuckyCase.isNotCapital('soMe');        // => true
+     * LuckyCase.isNotCapital('Some');        // => false
+     * LuckyCase.isNotCapital('_some', true); // => true
+     *
      * @param {string} string
      * @param {boolean} skip_prefixed_underscores
      * @returns {boolean}
@@ -1452,6 +1795,11 @@ class LuckyCase {
 
     /**
      * Check if the strings first character is a lower case letter
+     *
+     * @example
+     * LuckyCase.isDecapitalized('somE');        // => true
+     * LuckyCase.isDecapitalized('SomE');        // => false
+     * LuckyCase.isDecapitalized('_somE', true); // => true
      *
      * @param {string} string
      * @param {boolean} skip_prefixed_underscores
@@ -1472,8 +1820,9 @@ class LuckyCase {
      *
      * The new string is ensured to be different from the input.
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'This-Is_anExample-string'
+     * @example
+     * LuckyCase.toMixedCase('this-isAnExample_string'); // => e.g. 'This-Is_anExample-string'
+     * LuckyCase.toMixedCase('_example_string', false);  // => e.g. 'Example-STRING'
      *
      * @param {string} string
      * @param {boolean} preserve_prefixed_underscores
@@ -1499,6 +1848,10 @@ class LuckyCase {
 
     /**
      * Check if the string is a valid mixed case (without special characters!)
+     *
+     * @example
+     * LuckyCase.isMixedCase('mixed_Case');         // => true
+     * LuckyCase.isMixedCase('_mixed_Case', false); // => false
      *
      * @param {string} string
      * @param {boolean} allow_prefixed_underscores
@@ -1527,8 +1880,9 @@ class LuckyCase {
      * dash to underscore
      * underscore to dash
      *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS_ISaNeXAMPLE-STRING'
+     * @example
+     * LuckyCase.swapCase('this-isAnExample_string'); // => 'THIS_ISaNeXAMPLE-STRING'
+     * LuckyCase.swapCase('_Example-Case', true);     // => '_eXAMPLE_cASE'
      *
      * @param {string} string
      * @param {boolean} preserve_prefixed_underscores
@@ -1575,9 +1929,9 @@ class LuckyCase {
      * Then you might use eval(LuckyCase.toPascalCase) instead.
      * Or you may use it with global defined variables, global.<variable_name>
      *
-     * @example conversion
-     *      'this-isAnExample_string' => ThisIsAnExampleString
-     *      'this/is_an/example_path' => ThisIsAnExamplePath
+     * @example
+     * LuckyCase.constantize('this-isAnExample_string'); // => ThisIsAnExampleString
+     * LuckyCase.constantize('this/is_an/example_path'); // => ThisIsAnExamplePath
      *
      * @param {string} string
      * @returns {any}
@@ -1594,9 +1948,9 @@ class LuckyCase {
      *
      * Does not work in special scopes in node js
      *
-     * @example deconversion
-     *      ThisAweSomeConstant => 'thisAweSomeConstant'
-     *      function myFunction() {} => 'myFunction'
+     * @example
+     * LuckyCase.deconstantize(function myFunction() {}); // => 'myFunction'
+     * LuckyCase.deconstantize(TextEncoder, 'SNAKE_CASE'); // => 'text_encoder'
      *
      * @param {function} constant
      * @param {string} case_type
@@ -1620,6 +1974,10 @@ class LuckyCase {
     /**
      * Return string without underscores at the start
      *
+     * @example
+     * LuckyCase.cutUnderscoresAtStart('___hello'); // => 'hello'
+     * LuckyCase.cutUnderscoresAtStart('hello');    // => 'hello'
+     *
      * @param {string} string
      * @returns {string} string without prefixed underscores
      */
@@ -1639,6 +1997,10 @@ class LuckyCase {
     /**
      * Return the underscores at the start of the string
      *
+     * @example
+     * LuckyCase.getUnderscoresAtStart('___hello'); // => '___'
+     * LuckyCase.getUnderscoresAtStart('hello');    // => ''
+     *
      * @param {string} string
      * @returns {string} string of underscores or empty if none found
      */
@@ -1657,6 +2019,10 @@ class LuckyCase {
     /**
      * Split the string into parts
      * It is splitted by all (different) case separators
+     *
+     * @example
+     * LuckyCase.splitCaseString('this-isAnExample_string'); // => ['this', 'is', 'an', 'example', 'string']
+     * LuckyCase.splitCaseString('UPPER_SNAKE_CASE');        // => ['upper', 'snake', 'case']
      *
      * @param {string} string
      * @returns {string[]}
@@ -1688,7 +2054,7 @@ class LuckyCase {
             const regex = self.CASES[case_type];
             regex.lastIndex = 0; // reset state
             return self.CASES[case_type].test(string);
-        } else if(self.FORMATS[case_type]) {
+        } else if(Object.keys(self.FORMATS).includes(case_type)) {
             const regex = self.FORMATS[case_type];
             regex.lastIndex = 0;
             return self.FORMATS[case_type].test(string);
@@ -1714,7 +2080,7 @@ class LuckyCase {
  * @type {string}
  * @private
  */
-LuckyCase._version = "1.1.8";
+LuckyCase._version = "1.2.0";
 
 // Last update @ 2020-11-23
 LuckyCase._lower = "\\u0061-\\u007A\\u00B5\\u00DF-\\u00F6\\u00F8-\\u00FF\\u0101\\u0103\\u0105\\u0107\\u0109\\u010B\\u010D\\u010F\\u0111\\u0113\\u0115\\u0117\\u0119\\u011B\\u011D\\u011F\\u0121\\u0123\\u0125\\u0127\\u0129\\u012B\\u012D\\u012F\\u0131\\u0133\\u0135\\u0137-\\u0138\\u013A\\u013C\\u013E\\u0140\\u0142\\u0144\\u0146\\u0148-\\u0149\\u014B\\u014D\\u014F\\u0151\\u0153\\u0155\\u0157\\u0159\\u015B\\u015D\\u015F\\u0161\\u0163\\u0165\\u0167\\u0169\\u016B\\u016D\\u016F\\u0171\\u0173\\u0175\\u0177\\u017A\\u017C\\u017E-\\u0180\\u0183\\u0185\\u0188\\u018C-\\u018D\\u0192\\u0195\\u0199-\\u019B\\u019E\\u01A1\\u01A3\\u01A5\\u01A8\\u01AA-\\u01AB\\u01AD\\u01B0\\u01B4\\u01B6\\u01B9-\\u01BA\\u01BD-\\u01BF\\u01C6\\u01C9\\u01CC\\u01CE\\u01D0\\u01D2\\u01D4\\u01D6\\u01D8\\u01DA\\u01DC-\\u01DD\\u01DF\\u01E1\\u01E3\\u01E5\\u01E7\\u01E9\\u01EB\\u01ED\\u01EF-\\u01F0\\u01F3\\u01F5\\u01F9\\u01FB\\u01FD\\u01FF\\u0201\\u0203\\u0205\\u0207\\u0209\\u020B\\u020D\\u020F\\u0211\\u0213\\u0215\\u0217\\u0219\\u021B\\u021D\\u021F\\u0221\\u0223\\u0225\\u0227\\u0229\\u022B\\u022D\\u022F\\u0231\\u0233-\\u0239\\u023C\\u023F-\\u0240\\u0242\\u0247\\u0249\\u024B\\u024D\\u024F-\\u0293\\u0295-\\u02AF\\u0371\\u0373\\u0377\\u037B-\\u037D\\u0390\\u03AC-\\u03CE\\u03D0-\\u03D1\\u03D5-\\u03D7\\u03D9\\u03DB\\u03DD\\u03DF\\u03E1\\u03E3\\u03E5\\u03E7\\u03E9\\u03EB\\u03ED\\u03EF-\\u03F3\\u03F5\\u03F8\\u03FB-\\u03FC\\u0428-\\u045F\\u0461\\u0463\\u0465\\u0467\\u0469\\u046B\\u046D\\u046F\\u0471\\u0473\\u0475\\u0477\\u0479\\u047B\\u047D\\u047F\\u0481\\u048B\\u048D\\u048F\\u0491\\u0493\\u0495\\u0497\\u0499\\u049B\\u049D\\u049F\\u04A1\\u04A3\\u04A5\\u04A7\\u04A9\\u04AB\\u04AD\\u04AF\\u04B1\\u04B3\\u04B5\\u04B7\\u04B9\\u04BB\\u04BD\\u04BF\\u04C2\\u04C4\\u04C6\\u04C8\\u04CA\\u04CC\\u04CE-\\u04CF\\u04D1\\u04D3\\u04D5\\u04D7-\\u04FB\\u04FD\\u04FF\\u0501\\u0503\\u0505\\u0507\\u0509\\u050B\\u050D\\u050F\\u0511\\u0513\\u0515\\u0517\\u0519\\u051B\\u051D\\u051F\\u0521\\u0523\\u0525\\u0527\\u0529\\u052B\\u052D\\u052F\\u0560-\\u0588\\u0CC0-\\u0CF2\\u10D0-\\u10FA\\u10FD-\\u10FF\\u13F8-\\u13FD\\u18C0-\\u18DF\\u1C80-\\u1C88\\u1D00-\\u1D2B\\u1D6B-\\u1D77\\u1D79-\\u1D9A\\u1E01\\u1E03\\u1E05\\u1E07\\u1E09\\u1E0B\\u1E0D\\u1E0F\\u1E11\\u1E13\\u1E15\\u1E17\\u1E19\\u1E1B\\u1E1D\\u1E1F\\u1E21\\u1E23\\u1E25\\u1E27\\u1E29\\u1E2B\\u1E2D\\u1E2F\\u1E31\\u1E33\\u1E35\\u1E37\\u1E39\\u1E3B\\u1E3D\\u1E3F\\u1E41\\u1E43\\u1E45\\u1E47\\u1E49\\u1E4B\\u1E4D\\u1E4F\\u1E51\\u1E53\\u1E55\\u1E57\\u1E59\\u1E5B\\u1E5D\\u1E5F\\u1E61\\u1E63\\u1E65\\u1E67\\u1E69\\u1E6B\\u1E6D\\u1E6F\\u1E71\\u1E73\\u1E75\\u1E77\\u1E79\\u1E7B\\u1E7D\\u1E7F\\u1E81\\u1E83\\u1E85\\u1E87\\u1E89\\u1E8B\\u1E8D\\u1E8F\\u1E91\\u1E93\\u1E95-\\u1E9D\\u1E9F\\u1EA1\\u1EA3\\u1EA5\\u1EA7\\u1EA9\\u1EAB\\u1EAD\\u1EAF\\u1EB1\\u1EB3\\u1EB5\\u1EB7\\u1EB9\\u1EBB\\u1EBD\\u1EBF\\u1EC1\\u1EC3\\u1EC5\\u1EC7\\u1EC9\\u1ECB\\u1ECD\\u1ECF\\u1ED1\\u1ED3\\u1ED5\\u1ED7\\u1ED9\\u1EDB\\u1EDD\\u1EDF\\u1EE1\\u1EE3\\u1EE5\\u1EE7\\u1EE9\\u1EEB\\u1EED\\u1EEF\\u1EF1\\u1EF3\\u1EF5\\u1EF7\\u1EF9\\u1EFB\\u1EFD\\u1EFF-\\u1F07\\u1F10-\\u1F15\\u1F20-\\u1F27\\u1F30-\\u1F37\\u1F40-\\u1F45\\u1F50-\\u1F57\\u1F60-\\u1F67\\u1F70-\\u1F7D\\u1F80-\\u1F87\\u1F90-\\u1F97\\u1FA0-\\u1FA7\\u1FB0-\\u1FB4\\u1FB6-\\u1FB7\\u1FBE\\u1FC2-\\u1FC4\\u1FC6-\\u1FC7\\u1FD0-\\u1FD3\\u1FD6-\\u1FD7\\u1FE0-\\u1FE7\\u1FF2-\\u1FF4\\u1FF6-\\u1FF7\\u210A\\u210E-\\u210F\\u2113\\u212F\\u2134\\u2139\\u213C-\\u213D\\u2146-\\u2149\\u214E\\u2184\\u2C30-\\u2C5E\\u2C61\\u2C65-\\u2C66\\u2C68\\u2C6A\\u2C6C\\u2C71\\u2C73-\\u2C74\\u2C76-\\u2C7B\\u2C81\\u2C83\\u2C85\\u2C87\\u2C89\\u2C8B\\u2C8D\\u2C8F\\u2C91\\u2C93\\u2C95\\u2C97\\u2C99\\u2C9B\\u2C9D\\u2C9F\\u2CA1\\u2CA3\\u2CA5\\u2CA7\\u2CA9\\u2CAB\\u2CAD\\u2CAF\\u2CB1\\u2CB3\\u2CB5\\u2CB7\\u2CB9\\u2CBB\\u2CBD\\u2CBF\\u2CC1\\u2CC3\\u2CC5\\u2CC7\\u2CC9\\u2CCB\\u2CCD\\u2CCF\\u2CD1\\u2CD3\\u2CD5\\u2CD7\\u2CD9\\u2CDB\\u2CDD\\u2CDF\\u2CE1\\u2CE3-\\u2CE4\\u2CEC\\u2CEE\\u2CF3\\u2D00-\\u2D25\\u2D27\\u2D2D\\u6E60-\\u6E7F\\uA641\\uA643\\uA645\\uA647\\uA649\\uA64B\\uA64D\\uA64F\\uA651\\uA653\\uA655\\uA657\\uA659\\uA65B\\uA65D\\uA65F\\uA661\\uA663\\uA665\\uA667\\uA669\\uA66B\\uA66D\\uA681\\uA683\\uA685\\uA687\\uA689\\uA68B\\uA68D\\uA68F\\uA691\\uA693\\uA695\\uA697\\uA699\\uA69B\\uA723\\uA725\\uA727\\uA729\\uA72B\\uA72D\\uA72F-\\uA731\\uA733\\uA735\\uA737\\uA739\\uA73B\\uA73D\\uA73F\\uA741\\uA743\\uA745\\uA747\\uA749\\uA74B\\uA74D\\uA74F\\uA751\\uA753\\uA755\\uA757\\uA759\\uA75B\\uA75D\\uA75F\\uA761\\uA763\\uA765\\uA767\\uA769\\uA76B\\uA76D\\uA76F\\uA771-\\uA778\\uA77A\\uA77C\\uA77F\\uA781\\uA783\\uA785\\uA787\\uA78C\\uA78E\\uA791\\uA793-\\uA795\\uA797\\uA799\\uA79B\\uA79D\\uA79F\\uA7A1\\uA7A3\\uA7A5\\uA7A7\\uA7A9\\uA7AF\\uA7B5\\uA7B7\\uA7B9\\uA7BB\\uA7BD\\uA7BF\\uA7C3\\uA7FA\\uAB30-\\uAB5A\\uAB60-\\uAB67\\uAB70-\\uABBF\\uD41A-\\uD433\\uD44E-\\uD454\\uD456-\\uD467\\uD482-\\uD49B\\uD4B6-\\uD4B9\\uD4BB\\uD4BD-\\uD4C3\\uD4C5-\\uD4CF\\uD4EA-\\uD503\\uD51E-\\uD537\\uD552-\\uD56B\\uD586-\\uD59F\\uD5BA-\\uD5D3\\uD5EE-\\uD607\\uD622-\\uD63B\\uD656-\\uD66F\\uD68A-\\uD6A5\\uD6C2-\\uD6DA\\uD6DC-\\uD6E1\\uD6FC-\\uD714\\uD716-\\uD71B\\uD736-\\uD74E\\uD750-\\uD755\\uD770-\\uD788\\uD78A-\\uD78F\\uD7AA-\\uD7C2\\uD7C4-\\uD7C9\\uD7CB\\uE922-\\uE943\\uFB00-\\uFB06\\uFB13-\\uFB17\\uFF41-\\uFF5A";
@@ -1769,6 +2135,7 @@ LuckyCase.LOWER_CASE = 'LOWER_CASE';
 
 
 
+
 class InvalidCaseError extends Error {
     constructor(message) {
         super(message);
@@ -1792,8 +2159,8 @@ class InvalidConstantError extends Error {
  *
  * The javascript library to get or check the type of a given variable.
  *
- * @version 0.0.13
- * @date 2022-08-09T21:14:51.940Z
+ * @version 0.3.0
+ * @date 2026-12-28T13:29:31.194Z
  * @link https://github.com/magynhard/typifier
  * @author Matthäus J. N. Beyrle
  * @copyright Matthäus J. N. Beyrle
@@ -1803,12 +2170,17 @@ class InvalidConstantError extends Error {
 /**
  * Typifier
  *
- * The javascript library to get or check the type of a given variable.
+ * The javascript library to get or check the type of given variable.
  *
  */
 class Typifier {
     /**
-     * Get the version of the used library
+     * Get the version of the used library.
+     *
+     * @example
+     *
+     * Typifier.getVersion(); // => "0.3.0"
+     *
      * @returns {string}
      */
     static getVersion() {
@@ -1817,7 +2189,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type Array
+     * Check if given variable is of type Array.
+     *
+     * @example
+     *
+     * Typifier.isArray([1,2,3]); // => true
+     * Typifier.isArray({a:1,b:2}); // => false
+     * Typifier.isArray("hello"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if Array, otherwise false
@@ -1827,7 +2205,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type Object
+     * Check if given variable is of type Object.
+     *
+     * @example
+     *
+     * Typifier.isObject({a:1,b:2}); // => true
+     * Typifier.isObject([1,2,3]); // => false
+     * Typifier.isObject("hello"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if Object, otherwise false
@@ -1837,7 +2221,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type string (primitive)
+     * Check if given variable is of type string (primitive).
+     *
+     * @example
+     *
+     * Typifier.isString("hello"); // => true
+     * Typifier.isString(new String("hello")); // => false
+     * Typifier.isString(123); // => false
      *
      * @param {any} value
      * @returns {boolean} true if 'string', otherwise false
@@ -1847,7 +2237,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type String (class instance)
+     * Check if given variable is of type String (class instance).
+     *
+     * @example
+     *
+     * Typifier.isStringClass(new String("hello")); // => true
+     * Typifier.isStringClass("hello"); // => false
+     * Typifier.isStringClass(123); // => false
      *
      * @param {any} value
      * @returns {boolean} true if instance of class 'String', otherwise false
@@ -1857,18 +2253,32 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type number (primitive)
+     * Check if given variable is of type number (primitive).
+     *
+     * @example
+     *
+     * Typifier.isNumber(123); // => true
+     * Typifier.isNumber(new Number(123)); // => false
+     * Typifier.isNumber(NaN); // => false
+     * Typifier.isNumber(Infinity); // => false
      *
      * @param {any} value
      * @returns {boolean} true if 'number', otherwise false
      */
     static isNumber(value) {
         const self = Typifier;
-        return typeof value === 'number' && !self.isNaN(value) && !self.isInfinity(value);
+        return typeof value === 'number' && !self.isNaN(value) && !self.isInfinity(value) && !self.isNegativeInfinity(value);
     }
 
     /**
-     * Check if given variable is of type Number (class instance)
+     * Check if given variable is of type Number (class instance).
+     *
+     * @example
+     *
+     * Typifier.isNumberClass(new Number(123)); // => true
+     * Typifier.isNumberClass(123); // => false
+     * Typifier.isNumberClass(NaN); // => false
+     * Typifier.isNumberClass(Infinity); // => false
      *
      * @param {any} value
      * @returns {boolean} true if instance of class 'Number', otherwise false
@@ -1881,13 +2291,17 @@ class Typifier {
      * Check if given variable is a valid number inside a string that evaluates to a number in Javascript.
      *
      * @example
-     *      // valid number strings
-     *      '200'
-     *      '25.75'
-     *      '10.'
-     *      '.5'
-     *      '500_000'
-     *      '0x12F'
+     *
+     * Typifier.isNumberString("200"); // => true
+     * Typifier.isNumberString("25.75"); // => true
+     * Typifier.isNumberString("10."); // => true
+     * Typifier.isNumberString(".5"); // => true
+     * Typifier.isNumberString("500_000"); // => true
+     * Typifier.isNumberString("0x12F"); // => true
+     * Typifier.isNumberString("hello"); // => false
+     * Typifier.isNumberString("123abc"); // => false
+     * Typifier.isNumberString("NaN"); // => false
+     * Typifier.isNumberString("Infinity"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if valid JavaScript number inside string
@@ -1910,7 +2324,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type Date
+     * Check if given variable is of type Date.
+     *
+     * @example
+     *
+     * Typifier.isDate(new Date()); // => true
+     * Typifier.isDate(Date()); // => false
+     * Typifier.isDate("2024-01-01"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if Date, otherwise false
@@ -1920,7 +2340,14 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type RegExp
+     * Check if given variable is of type RegExp.
+     *
+     * @example
+     *
+     * Typifier.isRegExp(/abc/); // => true
+     * Typifier.isRegExp(new RegExp('abc')); // => true
+     * Typifier.isRegExp("abc"); // => false
+     * Typifier.isRegExp({pattern: 'abc'}); // => false
      *
      * @param {any} value
      * @returns {boolean} true if RegExp, otherwise false
@@ -1930,7 +2357,13 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type NaN
+     * Check if given variable is of type NaN.
+     *
+     * @example
+     *
+     * Typifier.isNaN(NaN); // => true
+     * Typifier.isNaN("NaN"); // => false
+     * Typifier.isNaN(123); // => false
      *
      * @param {any} value
      * @returns {boolean} true if NaN, otherwise false
@@ -1940,7 +2373,14 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type Infinity
+     * Check if given variable is of type Infinity.
+     *
+     * @example
+     *
+     * Typifier.isInfinity(Infinity); // => true
+     * Typifier.isInfinity("Infinity"); // => false
+     * Typifier.isInfinity(123); // => false
+     * Typifier.isInfinity(-Infinity); // => false
      *
      * @param {any} value
      * @returns {boolean} true if Infinity, otherwise false
@@ -1950,7 +2390,31 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type undefined
+     * Check if given variable is of type negative -Infinity.
+     *
+     * @example
+     *
+     * Typifier.isNegativeInfinity(-Infinity); // => true
+     * Typifier.isNegativeInfinity("Infinity"); // => false
+     * Typifier.isNegativeInfinity(123); // => false
+     * Typifier.isNegativeInfinity(Infinity); // => false
+     *
+     * @param {any} value
+     * @returns {boolean} true if -Infinity, otherwise false
+     */
+    static isNegativeInfinity(value) {
+        return value === -Infinity;
+    }
+
+    /**
+     * Check if given variable is of type undefined.
+     *
+     * @example
+     *
+     * Typifier.isUndefined(undefined); // => true
+     * Typifier.isUndefined(null); // => false
+     * Typifier.isUndefined(123); // => false
+     * Typifier.isUndefined(); // => true
      *
      * @param {any} value
      * @returns {boolean} true if undefined, otherwise false
@@ -1960,7 +2424,17 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type null
+     * Check if given variable is of type null.
+     *
+     * @example
+     *
+     * Typifier.isNull(null); // => true
+     * Typifier.isNull(undefined); // => false
+     * Typifier.isNull(0); // => false
+     * Typifier.isNull(); // => false
+     * Typifier.isNull({}); // => false
+     * Typifier.isNull([]); // => false
+     * Typifier.isNull("null"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if null, otherwise false
@@ -1970,17 +2444,39 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type boolean (primitive)
+     * Check if given variable is of type boolean (primitive).
+     *
+     * @example
+     *
+     * Typifier.isBoolean(true); // => true
+     * Typifier.isBoolean(false); // => true
+     * Typifier.isBoolean(new Boolean(true)); // => false
+     * Typifier.isBoolean(new Boolean(false)); // => false
+     * Typifier.isBoolean(0); // => false
+     * Typifier.isBoolean(1); // => false
+     * Typifier.isBoolean("true"); // => false
+     * Typifier.isBoolean("false"); // => false
      *
      * @param {any} value
-     * @returns {boolean} true if 'boolean' or instance of class 'Boolean', otherwise false
+     * @returns {boolean} true if 'boolean', otherwise false
      */
     static isBoolean(value) {
-        return typeof value === 'boolean' || (value instanceof Object && value.constructor.name === 'Boolean');
+        return typeof value === 'boolean';
     }
 
     /**
-     * Check if given variable is of type Boolean (class instance)
+     * Check if given variable is of type Boolean (class instance).
+     *
+     * @example
+     *
+     * Typifier.isBooleanClass(new Boolean(true)); // => true
+     * Typifier.isBooleanClass(new Boolean(false)); // => true
+     * Typifier.isBooleanClass(true); // => false
+     * Typifier.isBooleanClass(false); // => false
+     * Typifier.isBooleanClass(0); // => false
+     * Typifier.isBooleanClass(1); // => false
+     * Typifier.isBooleanClass("true"); // => false
+     * Typifier.isBooleanClass("false"); // => false
      *
      * @param {any} value
      * @returns {boolean} true if instance of class 'Boolean', otherwise false
@@ -1990,23 +2486,45 @@ class Typifier {
     }
 
     /**
-     * Check if given variable is of type function
+     * Check if given variable is of type function.
+     *
+     * @example
+     *
+     * Typifier.isFunction(function() {}); // => true
+     * Typifier.isFunction(() => {}); // => true
+     * Typifier.isFunction(class A {}); // => false
+     * Typifier.isFunction(new Function("a", "b", "return a + b;")); // => true
+     * Typifier.isFunction(async function() {}); // => true
+     * Typifier.isFunction(123); // => false
+     * Typifier.isFunction("function() {}"); // => false
+     * Typifier.isFunction({}); // => false
+     * Typifier.isFunction(Function); // => false
+     * Typifier.isFunction(Math.max); // => true
      *
      * @param {any} value
-     * @returns {boolean} true if function, otherwise false
+     * @returns {boolean} true if is a function, otherwise false
      */
     static isFunction(value) {
-        return typeof value === 'function' && value.constructor.name === 'Function' && (typeof value.prototype === 'undefined' || value.prototype && value.prototype.constructor && ! value.prototype.constructor.name);
+        return typeof value === 'function' && ["Function", "AsyncFunction"].includes(value.constructor.name) && (typeof value.prototype === 'undefined' || value.prototype && value.prototype.constructor && (!value.prototype.constructor.name || value.prototype.constructor.name === 'anonymous'));
     }
 
     /**
-     * Check if given variable is of type class
+     * Check if given variable is of type class.
+     *
+     * @example
+     *
+     * Typifier.isClass(class A {}); // => true
+     * Typifier.isClass(function() {}); // => false
+     * Typifier.isClass(() => {}); // => false
+     * Typifier.isClass(class {}); // => true
+     * Typifier.isClass(new Function("a", "b", "return a + b;")); // => false
+     * Typifier.isClass(async function() {}); // => false
      *
      * @param {any} value
      * @returns {boolean} true if class, otherwise false
      */
     static isClass(value) {
-        return typeof value === 'function' && value.constructor.name === 'Function' && (value.prototype && value.prototype.constructor && value.prototype.constructor.name);
+        return !!(typeof value === 'function' && value.constructor.name === 'Function' && (value.prototype && value.prototype.constructor && (value.prototype.constructor.toString().startsWith('class') || value.prototype.constructor.name && value.prototype.constructor.name !== 'anonymous')));
     }
 
     /**
@@ -2014,6 +2532,32 @@ class Typifier {
      *
      * @example
      *  Typifier.is('Array',[1,2,3]) // => true
+     *  Typifier.is('Object',{a:1,b:2}) // => true
+     *  Typifier.is('string',"hello") // => true
+     *  Typifier.is('String',new String("hello")) // => true
+     *  Typifier.is('number',123) // => true
+     *  Typifier.is('Number',new Number(123)) // => true
+     *  Typifier.is('Date',new Date()) // => true
+     *  Typifier.is('RegExp',/abc/) // => true
+     *  Typifier.is('NaN',NaN) // => true
+     *  Typifier.is('Infinity',Infinity) // => true
+     *  Typifier.is('-Infinity',-Infinity) // => true
+     *  Typifier.is('undefined',undefined) // => true
+     *  Typifier.is('null',null) // => true
+     *  Typifier.is('boolean',true) // => true
+     *  Typifier.is('boolean',false) // => true
+     *  Typifier.is('Boolean',new Boolean(true)) // => true
+     *  Typifier.is('Boolean',new Boolean(false)) // => true
+     *  Typifier.is('function',function() {}) // => true
+     *  Typifier.is('class',class A {}) // => true
+     *  Typifier.is('Array',{a:1,b:2}) // => false
+     *  Typifier.is('string',new String("hello")) // => false
+     *  Typifier.is('String',"hello") // => false
+     *  Typifier.is('number',new Number(123)) // => false
+     *  Typifier.is('Number',123) // => false
+     *  Typifier.is('NaN',"NaN") // => false
+     *  Typifier.is('Infinity',"Infinity") // => false
+     *  Typifier.is('undefined',null) // => false
      *
      * @param {string} type
      * @param {any} value
@@ -2025,13 +2569,34 @@ class Typifier {
     }
 
     /**
+     * Check if the given variable is set (is not 'undefined' or 'null').
+     * Valid values like 'false', a empty string or '0' return true.
+     *
+     * @example
+     *  let a;
+     *  let b = 0;
+     *  Typifier.isSet(a) // => false
+     *  Typifier.isSet(b) // => true
+     *
+     * @param {any} variable
+     * @returns {boolean} true if the value is set
+     */
+    static isSet(variable) {
+        const self = Typifier;
+        return !self.isUndefined(variable) && !self.isNull(variable);
+    }
+
+    /**
      * Get the type of the given value.
      * Primitive types are lower case.
      *
      * @example
-     *  'Object'
-     * @example
-     *  'string'
+     *
+     * Typifier.getType([1,2,3]) // => 'Array'
+     * Typifier.getType({a:1,b:2}) // => 'Object'
+     * Typifier.getType("hello") // => 'string'
+     * Typifier.getType(new String("hello")) // => 'String'
+     * Typifier.getType(123) // => 'number'
      *
      * @param {any} value
      * @returns {string} type in pascal case format
@@ -2058,6 +2623,8 @@ class Typifier {
             return 'NaN';
         } else if (self.isInfinity(value)) {
             return 'Infinity';
+        } else if (self.isNegativeInfinity(value)) {
+            return '-Infinity';
         } else if (self.isUndefined(value)) {
             return 'undefined';
         } else if (self.isNull(value)) {
@@ -2090,754 +2657,7 @@ class Typifier {
  * @type {string}
  * @private
  */
-Typifier._version = "0.0.13";
-
-
-
-/**
- * ruby-nice
- *
- * The nice javascript library to rubynize your javascript to be a happy programmer again.
- *
- * @version 0.1.12
- * @date 2022-06-26T21:19:46.568Z
- * @link https://github.com/magynhard/ruby-nice
- * @author Matthäus J. N. Beyrle
- * @copyright Matthäus J. N. Beyrle
- */
-
-
-
-
-/**
- * @callback eachArrayLoopCallback
- * @param {any} value
- * @param {number} index
- */
-
-Object.assign(Array.prototype, {
-    /**
-     * Returns a new array that is a one dimensional flattening of itself.
-     *
-     * Different to Javascript flat(), which only flattens one dimension.
-     *
-     * @returns {Array}
-     */
-    flatten() {
-        const recursiveFlat = (array) => {
-            if(!array) array = this;
-            const is_including_array = array.filter((el) => { return Typifier.isArray(el); }).length > 0;
-            if(is_including_array) {
-                return recursiveFlat(array.flat());
-            }
-            return array.flat();
-        }
-        return recursiveFlat();
-    }
-});
-
-Object.assign(Array.prototype, {
-    /**
-     * Returns the max element of the array. All values must be of type number.
-     *
-     * @example
-     *      [3,7,2].getMax() // => 7
-     *
-     * @returns {number|null} returns null if array is empty
-     */
-    getMax() {
-        if(this.length === 0) return null;
-        return Math.max(...this);
-    }
-});
-
-Object.assign(Array.prototype, {
-    /**
-     * Returns the min element of the array. All values must be of type number.
-     *
-     * @example
-     *      [3,7,2,9].getMin() // => 2
-     *
-     * @returns {number|null} returns null if array is empty
-     */
-    getMin() {
-        if(this.length === 0) return null;
-        return Math.min(...this);
-    }
-});
-
-
-
-
-/**
- * File class port of ruby
- *
- * For node js only, does not work inside a browser.
- *
- */
-class File {
-
-    /**
-     * Delete file synchronously
-     *
-     * @param {string} file_name path to file
-     * @returns {string}
-     */
-    static delete(file_name, opt) {
-        const self = File;
-        RubyNice.ensureRunningInNodeJs();
-        Fs.unlinkSync(file_name);
-    }
-
-    /**
-     * Converts a pathname to an absolute pathname
-     *
-     * '~' are not resolved.
-     *
-     * @param {string} file_name path of the file to expand
-     * @param {string} dir_string optional starting point of the given path
-     * @returns {string} absolute pathname
-     *
-     */
-    static getAbsolutePath(file_name, dir_string) {
-        const self = File;
-        return self.expandPath(file_name, dir_string, { expand_user_dir: false });
-    }
-
-    /**
-     * Returns the last access time for the file as a Date object.
-     *
-     * @param {string} file_name
-     * @returns {Date}
-     */
-    static getAccessTime(file_name) {
-        return Fs.lstatSync(file_name).atime;
-    }
-
-    /**
-     * Get the last component of the given file name
-     *
-     * @example
-     *  File.getBasename('/home/user/documents/letter.txt')
-     *  // => 'letter.txt'
-     *
-     * @example
-     *  File.getBasename('/home/user/documents/letter.txt','.txt')
-     *  // => 'letter'
-     *
-     * @example
-     *  File.getBasename('/home/user/documents/image.jpg','.*')
-     *  // => 'image'
-     *
-     * @param {string} file_name
-     * @param {string} suffix If suffix is given and present at the end of file_name, it is removed. If suffix is '.*', any extension will be removed.
-     */
-    static getBasename(file_name, suffix) {
-        const self = File;
-        file_name = self.normalizePath(file_name);
-        let base_name = file_name.split('/').filter(e=>e !== '').getLast();
-        if (suffix) {
-            if (suffix === '.*' && base_name.includes('.')) {
-                base_name = base_name.substring(0, base_name.lastIndexOf('.'));
-            } else if (base_name.endsWith(suffix)) {
-                base_name = base_name.substring(0, base_name.lastIndexOf(suffix));
-            }
-        }
-        return base_name;
-    }
-
-    /**
-     * Returns the birth time for the file as a Date object.
-     *
-     * @param {string} file_name
-     * @returns {Date}
-     */
-    static getBirthTime(file_name) {
-        return Fs.lstatSync(file_name).birthtime;
-    }
-
-    /**
-     * Get all components of the given file name except of the last one
-     *
-     * @example
-     *  File.getDirname('/home/user/documents/letter.txt')
-     *  // => '/home/user/documents'
-     *
-     * @example
-     *  File.getDirname('/home/user/documents/some_file_without_extension')
-     *  // => '/home/user/documents'
-     *
-     * @example
-     *  File.getDirname('/home/user/documents/')
-     *  // => '/home/user'
-     *
-     * @param {string} file_name
-     * @returns {string}
-     */
-    static getDirname(file_name) {
-        const self = File;
-        file_name = self.normalizePath(file_name);
-        return file_name.substring(0,self.normalizePath(file_name).lastIndexOf('/'));
-    }
-
-    /**
-     * Get the size of the given file in bytes
-     *
-     * @example
-     *  File.getSize('myFile.txt');
-     *  // => 12345
-     *
-     * @param {string} file_name
-     * @returns {number} size in bytes
-     */
-    static getSize(file_name) {
-        const self = File;
-        file_name = self.normalizePath(file_name);
-        return Fs.statSync(file_name).size;
-    }
-
-    /**
-     * Converts a pathname to an absolute pathname
-     *
-     * '~' is resolved to the home directory, '~user' to the given users home directory.
-     *
-     * @param {string} file_name path of the file to expand
-     * @param {string} dir_string optional starting point of the given path
-     * @param {Object} options
-     * @param {boolean} expand_user_dir=true
-     * @returns {string} absolute pathname
-     *
-     */
-    static expandPath(file_name, dir_string = "", options = {}) {
-        const self = File;
-        if(!options) options = {};
-        if(typeof options.expand_user_dir === 'undefined') options.expand_user_dir = true;
-        file_name = self.normalizePath(file_name);
-        dir_string = self.normalizePath(dir_string);
-        if(file_name.startsWith('~') && dir_string && dir_string.startsWith('~')) {
-            return Path.resolve(self._resolveUserDirInPath(file_name));
-        } else {
-            file_name = dir_string ? self._resolveUserDirInPath(dir_string) + '/' + self._resolveUserDirInPath(file_name) : self._resolveUserDirInPath(file_name);
-            return Path.resolve(file_name);
-        }
-    }
-
-    /**
-     * Check if given file name exists and is a directory
-     *
-     * @param {string} file_name path of the file to check
-     * @returns {boolean} true if file exists and is a directory, otherwise false
-     *
-     */
-    static isDirectory(file_name) {
-        const self = File;
-        return self.isExisting(file_name) && Fs.lstatSync(file_name).isDirectory();
-    }
-
-    /**
-     * Check if given file exists but has no content
-     *
-     * @param {string} file_name path of the file to check
-     * @returns {boolean} true if file exists and has zero content, otherwise false
-     *
-     */
-    static isEmpty(file_name) {
-        const self = File;
-        return self.isExisting(file_name) && self.getSize(file_name) === 0;
-    }
-
-    /**
-     * Check if given file name exists
-     *
-     * @param {string} file_name path of the file to check
-     * @returns {boolean} true if file exists, otherwise false
-     *
-     */
-    static isExisting(file_name) {
-        return Fs.existsSync(file_name);
-    }
-
-    /**
-     * Check if given file name exists and is a file
-     *
-     * @param {string} file_name path of the file to check
-     * @returns {boolean} true if file exists and is a file, otherwise false
-     *
-     */
-    static isFile(file_name) {
-        const self = File;
-        return self.isExisting(file_name) && Fs.lstatSync(file_name).isFile();
-    }
-
-    /**
-     * Normalize path and replace all back slashes to slashes
-     * and remove trailing slashes
-     *
-     * @param {string} path
-     * @returns {string} normalized path
-     */
-    static normalizePath(path) {
-        const self = File;
-        return self._cutTrailingSlash(path.replace(/\\/g, '/'));
-    }
-
-    /**
-     * Read file and return its content synchronously
-     *
-     * @param {string} file_name path to file
-     * @param {Object} opt
-     * @param {'utf8' | 'binary' | 'buffer' | 'base64'} opt.encoding='utf8'
-     * @param {Number} opt.length
-     * @param {Number} opt.offset
-     * @returns {string}
-     */
-    static read(file_name, opt) {
-        const self = File;
-        RubyNice.ensureRunningInNodeJs();
-        let encoding = 'utf8';
-        if (opt && ['binary', 'buffer'].includes(opt.encoding)) encoding = null;
-        let content = Fs.readFileSync(file_name, encoding);
-        if (opt && opt.encoding !== 'base64') {
-            if (opt.offset) content = content.slice(opt.offset);
-            if (opt.length) content = content.slice(0, opt.length);
-        }
-        return content;
-    }
-
-    /**
-     * Rename the given file
-     *
-     * @param {string} file_name path to original file
-     * @param {string} new_path path to new file
-     */
-    static rename(file_name, new_path) {
-        const self = File;
-        RubyNice.ensureRunningInNodeJs();
-        Fs.renameSync(file_name, new_path);
-    }
-
-    /**
-     * Read a file and return as data URI that can be embedded on HTML for example
-     *
-     * @param {string} file_name path to file
-     * @returns {string} base64 encoded data URI
-     */
-    static readAsDataUri(file_name) {
-        const mime = Mime.getType(file_name);
-        if(mime) {
-            const data = Fs.readFileSync(file_name, 'base64');
-            return `data:${mime};base64,${data}`;
-        } else {
-            throw `No mime type found for file '${file_name}'`;
-        }
-    }
-
-    /**
-     * Write into file synchronously.
-     *
-     * @param {string} name path to file
-     * @param data {String|Buffer|TypedArray|DataView|Object} - data
-     * @param {Object} opt
-     * @param {'utf8' | 'binary' | 'buffer'} opt.encoding='utf8'
-     * @param {'rs+' | 'ws' | 'as'} opt.flag='ws'
-     * @returns {string}
-     */
-    static write(name, data, opt) {
-        const self = File;
-        RubyNice.ensureRunningInNodeJs();
-        let options = {encoding: 'utf8'};
-        if (opt) {
-            if (opt.flag) options.flag = opt.flag;
-            if (['binary', 'buffer'].includes(opt.encoding)) options.encoding = null;
-        }
-        return Fs.writeFileSync(name, data, options);
-    }
-
-    /**
-     * Cut a trailing slash at the end of the path
-     *
-     * @param {string} path
-     * @private
-     */
-    static _cutTrailingSlash(path) {
-        if(path.endsWith('/')) {
-            return path.substring(0, path.length-1);
-        } else {
-            return path;
-        }
-    }
-
-    /**
-     * Resolves '~' and '~username' to user dirs inside given path
-     *
-     * @param {string} path
-     * @returns {string}
-     * @private
-     */
-    static _resolveUserDirInPath(path) {
-        const self = File;
-        const user_home_regex = /^~([^\/]*)\//;
-        const user_dir_match = path.match(user_home_regex);
-        if(user_dir_match) {
-            if(user_dir_match[1]) {
-                path = self.getDirname(process.env.HOME) + '/' + user_dir_match[1] + '/' + path.replace(user_home_regex, '');
-            } else {
-                path = path.replace(user_home_regex, process.env.HOME + '/');
-            }
-        }
-        return path;
-    }
-}
-
-
-
-
-
-
-/**
- * @callback eachIndexLoopCallback
- * @param {number} index
- */
-
-Object.defineProperty(Number.prototype, 'timesWithIndex', {
-    /**
-     * Loops n times
-     *
-     * Breaks if returning false
-     *
-     * @example
-     *      (5).timesWithIndex((index) => {
-     *          if(condition) return false;
-     *          console.log(index);
-     *      })
-     *
-     * @param {eachIndexLoopCallback} loop_function
-     * @returns {Number} returns itself
-     */
-    value: function timesWithIndex(loop_function) {
-        if (typeof loop_function === 'function') {
-            if (Typifier.isNumber(this) || Typifier.isNumberClass(this)) {
-                for (let i = 0; i < this; ++i) {
-                    if (loop_function(i) === false) {
-                        break;
-                    }
-                }
-            } else {
-                console.warn(`${Typifier.getType(this)}.timesWithIndex is not a valid function`);
-            }
-        }
-        return this;
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Number.prototype, 'round', {
-    /**
-     * Wrapper for Math.round()
-     *
-     * @example
-     *      (5.6).round()
-     *      => 6
-     *
-     * @returns {Number}
-     */
-    value: function round() {
-            if (Typifier.isNumber(this) || Typifier.isNumberClass(this)) {
-                return Math.round(this);
-            } else {
-                console.warn(`${Typifier.getType(this)}.round is not a valid function`);
-            }
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Number.prototype, 'ceil', {
-    /**
-     * Wrapper for Math.ceil()
-     *
-     * @example
-     *      (5.1).ceil()
-     *      => 6
-     *
-     * @returns {Number}
-     */
-    value: function ceil() {
-            if (Typifier.isNumber(this) || Typifier.isNumberClass(this)) {
-                return Math.ceil(this);
-            } else {
-                console.warn(`${Typifier.getType(this)}.ceil is not a valid function`);
-            }
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Number.prototype, 'floor', {
-    /**
-     * Wrapper for Math.floor()
-     *
-     * @example
-     *      (5.7).floor()
-     *      => 5
-     *
-     * @returns {Number}
-     */
-    value: function floor() {
-            if (Typifier.isNumber(this) || Typifier.isNumberClass(this)) {
-                return Math.floor(this);
-            } else {
-                console.warn(`${Typifier.getType(this)}.floor is not a valid function`);
-            }
-    },
-    enumerable: false
-});
-
-
-
-
-
-
-Object.defineProperty(Object.prototype, 'eachWithIndex', {
-    /**
-     * Iterates over all elements of the object
-     *
-     * Breaks if returning false
-     *
-     * @example
-     *      { a: 'one', b: 'two', c: 'three'}.eachWithIndex((key, value, index) => {
-     *          if(condition) return false;
-     *          console.log(key, value);
-     *      })
-     *
-     * @param {eachObjectLoopCallback|eachArrayLoopCallback} loop_function
-     * @returns {Object<any>} returns itself
-     */
-    value: function eachWithIndex(loop_function) {
-        if (typeof loop_function === 'function') {
-            if (Typifier.isArray(this)) {
-                for (let i = 0; i < this.length; ++i) {
-                    const state = {state: false};
-                    if (loop_function(this[i], i, state) === false) {
-                        break;
-                    }
-                }
-            } else if (Typifier.isObject(this)) {
-                let index = 0;
-                for (const [key, value] of Object.entries(this)) {
-                    if (loop_function(key, value, index) === false) {
-                        break;
-                    }
-                    ++index;
-                }
-            } else {
-                console.warn(`${Typifier.getType(this)}.eachWithIndex is not a valid function`);
-            }
-        }
-        return this;
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Object.prototype, 'mapObject', {
-    /**
-     * Maps over all elements of an object
-     *
-     * @example
-     *      { a: 'one', b: 'two', c: 'three'}.mapObject((key, value, index) => {
-     *          return value;
-     *      })
-     *      // => ['one','two','three']
-     *
-     * @param {eachObjectLoopCallback} loop_function
-     * @returns {Object<any>} returns itself
-     */
-    value: function mapObject(loop_function) {
-        if (typeof loop_function === 'function') {
-            if (Typifier.isObject(this)) {
-                const object_array = Object.entries(this).map((value, index) => { a = {}; a[value[0]] = value[1]; return a })
-                let result_array = [];
-                let index = 0;
-                for (const [key, value] of Object.entries(this)) {
-                    const result = loop_function(key, value, index);
-                    result_array.push(result);
-                    ++index;
-                }
-                return result_array;
-            } else {
-                console.warn(`${Typifier.getType(this)}.mapObject is not a valid function`);
-            }
-        }
-    },
-    enumerable: false
-});
-
-/**
- * @callback eachObjectLoopCallback
- * @param {any} key
- * @param {any} value
- * @param {number} index
- */
-
-Object.defineProperty(Object.prototype, 'getFirst', {
-    /**
-     * Returns the first element of the object
-     *
-     * @example
-     *      { a: 'one', b: 'two', c: 'three'}.getFirst() // => { a: 'one' }
-     *
-     * @returns {Object}
-     */
-    value: function getFirst() {
-        if(Typifier.is('Column', this)) return; // compatibility workaround for 'table-layout' package
-        if (Typifier.isArray(this) && this.length > 0) {
-            return this[0];
-        } else if (Typifier.isObject(this) && Object.entries(this).length > 0) {
-            const first = Object.entries(this)[0];
-            let a = {};
-            a[first[0]] = first[1];
-            return a;
-        } else {
-            console.warn(`${Typifier.getType(this)}.getFirst is not a valid function`);
-        }
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Object.prototype, 'getLast', {
-    /**
-     * Returns the last element of the object
-     *
-     * @example
-     *      { a: 'one', b: 'two', c: 'three'}.getLast() // => { c: 'three' }
-     *
-     * @returns {Object}
-     */
-    value: function getLast() {
-        if(Typifier.is('Column', this)) return; // compatibility workaround for 'table-layout' package
-        if (Typifier.isArray(this) && this.length > 0) {
-            return this[this.length - 1];
-        } else if (Typifier.isObject(this) && Object.entries(this).length > 0) {
-            const last = Object.entries(this)[Object.entries(this).length - 1];
-            let a = {};
-            a[last[0]] = last[1];
-            return a;
-        } else {
-            console.warn(`${Typifier.getType(this)}.getLast is not a valid function`);
-        }
-    },
-    enumerable: false
-});
-
-Object.defineProperty(Object.prototype, 'getSample', {
-    /**
-     * Returns a random element of the object
-     *
-     * @example
-     *      { a: 'one', b: 'two', c: 'three'}.getSample() // => { b: 'two' }
-     *
-     * @returns {Object}
-     */
-    value: function getSample() {
-        if(Typifier.is('Column', this)) return; // compatibility workaround for 'table-layout' package
-        if (Typifier.isArray(this) && this.length > 0) {
-            const random_index = Math.floor(Math.random() * this.length);
-            return this[random_index];
-        } else if (Typifier.isObject(this) && Object.entries(this).length > 0) {
-            const random_index = Math.floor(Math.random() * Object.entries(this).length);
-            const random_el = Object.entries(this)[random_index];
-            let a = {};
-            a[random_el[0]] = random_el[1];
-            return a;
-        } else {
-            console.warn(`${Typifier.getType(this)}.getSample is not a valid function`);
-        }
-    },
-    enumerable: false
-});
-
-
-
-
-Object.assign(String.prototype, {
-    /**
-     * Convert all characters inside the string
-     * into lower case
-     *
-     * @example
-     *  'this-isAnExample_string'
-     *  // => 'this-isanexample_string'
-     *
-     * @returns {string}
-     */
-    toDownCase() {
-        return this.toLocaleLowerCase();
-    }
-});
-
-Object.assign(String.prototype, {
-    /**
-     * Convert all characters inside the string
-     * into upper case
-     *
-     * @example conversion
-     *      'this-isAnExample_string' => 'THIS-ISANEXAMPLE_STRING'
-     *
-     * @returns {string}
-     */
-    toUpCase() {
-        return this.toLocaleUpperCase();
-    }
-});
-
-
-
-
-/**
- * RubyNice
- *
- * Rubynize Javascript - add ruby methods and functions to Javascript!
- *
- */
-class RubyNice {
-    /**
-     * Prevent using a method inside the browser
-     */
-    static ensureRunningInNodeJs() {
-        const self = RubyNice;
-        if (!self.isRunningInNodeJs()) {
-            throw new Error(`The used method can only be used when running with node js.`);
-        }
-    }
-
-    static getVersion() {
-        const self = RubyNice;
-        return self._version;
-    }
-
-    /**
-     * Check if this javascript is running in node js
-     *
-     * @returns {boolean} true if running inside node js (not browser)
-     */
-    static isRunningInNodeJs() {
-        return (typeof module !== 'undefined' && module.exports);
-    }
-
-    /**
-     * Check if this javascript is running in a browser
-     *
-     * @returns {boolean} true if running inside browser
-     */
-    static isRunningInBrowser() {
-        const self = RubyNice;
-        return !self.isRunningInNodeJs();
-    }
-}
-
-/**
- * @type {string}
- * @private
- */
-RubyNice._version = "0.1.12";
+Typifier._version = "0.3.0";
 
 
 

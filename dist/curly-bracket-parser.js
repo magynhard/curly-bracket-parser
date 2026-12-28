@@ -3,8 +3,8 @@
  *
  * Simple parser to replace variables inside templates/strings and files
  *
- * @version 1.3.5
- * @date 2024-04-22T14:14:09.498Z
+ * @version 1.4.0
+ * @date 2026-12-28T16:15:43.173Z
  * @link https://github.com/magynhard/curly-bracket-parser
  * @author Matthäus J. N. Beyrle
  * @copyright Matthäus J. N. Beyrle
@@ -13,14 +13,16 @@
 /**
  * CurlyBracketParser
  *
- * Parse variables with curly brackets within templates/strings or files
- *
- * Use filters for special cases
- *
+ * Parse variables with curly brackets within templates/strings or files.
+ * Use filters for special cases.
  */
 class CurlyBracketParser {
     /**
-     * Get the version of the used library
+     * Get the version of the used library.
+     *
+     * @example
+     * CurlyBracketParser.getVersion(); // => "1.4.0"
+     *
      * @returns {string}
      */
     static getVersion() {
@@ -31,84 +33,66 @@ class CurlyBracketParser {
     /**
      * Parse given string and replace the included variables by the given variables.
      *
-     * Given variable values of type null, undefined, NaN or Infinity are processed as empty strings.
+     * Variable values of type `null`, `undefined`, `NaN`, or `Infinity` are processed as empty strings.
+     * Nested variables are expanded recursively before applying any outer filter.
      *
-     * @param {string} string
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
+     * @example
+     * CurlyBracketParser.parse('Hello {{name}}!', { name: 'World' }); // => "Hello World!"
+     *
+     * @example
+     * CurlyBracketParser.parse('{{item|snake_case}}', { item: 'MegaSuperItem' }); // => "mega_super_item"
+     *
+     * @example
+     * CurlyBracketParser.parse('Hello {{missing}}', {}, { unresolved_vars: 'keep' }); // => "Hello {{missing}}"
+     *
+     * @example
+     * CurlyBracketParser.parse('Hello {{missing|upper}}', {}, { unresolved_vars: 'replace', replace_pattern: '##$1:$2##' }); // => "Hello ##missing:upper##"
+     *
+     * @param {string} string template string to parse
+     * @param {Object<string, *>} [variables={}] map of variable names (or nested objects) to values
+     * @param {Object|'throw'|'keep'|'replace'} [options={ unresolved_vars: 'throw', replace_pattern: '##$1##' }] parse options (or mode string for backward compatibility)
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'` (`$1` = var name, `$2` = filter)
+     * @throws {TypeError} if `string` is not a string
+     * @throws {CircularReferenceError} if variable references form a cycle
+     * @throws {UnresolvedVariablesError} if `unresolved_vars` is `'throw'` and variables remain unresolved
      * @returns {string} parsed string
      */
-    static parse(string, variables = {}, options = {unresolved_vars: "throw", replace_pattern: "##$1##"}) {
+    static parse(string, variables = {}, options = { unresolved_vars: 'throw', replace_pattern: '##$1##' }) {
         const self = CurlyBracketParser;
-        if(!Typifier.isString(string)) {
-            throw new Error(`Given parameter 'string' must be of type 'string'! It is of type ${Typifier.getType(string)}: ${string}\n`);
+        if (!Typifier.isString(string)) {
+            throw new TypeError(`Given parameter 'string' must be of type 'string'! It is of type ${Typifier.getType(string)}: ${string}\n`);
         }
-        options = options ? options : {};
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##"
-        }
-        options = Object.assign(default_options, options);
+        const opts = Object.assign(
+            { unresolved_vars: 'throw', replace_pattern: '##$1##' },
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {})
+        );
         variables = variables || {};
-        const seen = [];
-        let result_string = string;
-        if (self.isAnyVariableIncluded(string)) {
-            while (true) {
-                let circle_index = 0;
-                for (let string_var of self.variables(result_string)) {
-                    // Check for circular references
-                    const string_var_key = string_var + ':' + circle_index++;
-                    if (seen.indexOf(string_var_key) > -1) {
-                      throw new CircularReferenceError('Circular reference: ' + string_var);
-                    }
-                    seen.push(string_var_key);
 
-                    const decoded_var = self.decodeVariable(string_var);
-                    const name = !decoded_var.name && decoded_var.name !== 0 ? "''" : decoded_var.name;
-                    const filter = decoded_var.filter;
-                    let value = null;
-                    const is_single_quoted = name.startsWith("'") && name.endsWith("'");
-                    const is_double_quoted = name.startsWith('"') && name.endsWith('"');
-                    // When the name itself is quoted as string or is a number, we use it as a value itself
-                    if (is_double_quoted || is_single_quoted) {
-                        value = name.substring(1, name.length - 1);
-                    } else if (Typifier.isNumberString(name)) {
-                        value = eval(name);
-                    } else if (variables.hasOwnProperty(name) || (self._isTreeVariableString(name) && self._hasTreeProperty(variables, name))) {
-                        let current_value = null;
-                        if(self._isTreeVariableString(name)) {
-                            current_value = self._extractTreeVariable(variables, name);
-                        } else {
-                            current_value = variables[name];
-                        }
-                        // Convert empty values into empty string
-                        if(Typifier.isUndefined(current_value) || Typifier.isNaN(current_value) || Typifier.isNull(current_value) || Typifier.isInfinity(current_value)) {
-                            value = ''
-                        } else {
-                            value = current_value;
-                        }
-                    } else if (self.isRegisteredDefaultVar(name)) {
-                        value = self.processDefaultVar(name);
-                    }
-                    if (value !== null) {
-                        if (filter) value = self.processFilter(filter, value);
-                        result_string = self._replaceAll(result_string, string_var, value);
-                    }
+        if (!self.isAnyVariableIncluded(string)) {
+            return string;
+        }
+
+        let result_string = self._parseRecursive(string, variables, opts, new Set());
+
+        switch (opts.unresolved_vars) {
+            case 'throw':
+                if (self.isAnyVariableIncluded(result_string)) {
+                    throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(result_string)}`);
                 }
-                if (!(self.isAnyVariableIncluded(result_string) && self.includesOneVariableOf(Object.keys(variables), result_string))) {
-                    break;
-                }
-            }
-            switch (options.unresolved_vars) {
-                case "throw":
-                    if (self.isAnyVariableIncluded(result_string)) {
-                        throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(result_string)}`);
+                break;
+            case 'replace': {
+                const decoder = /^{{([^{}\|]*)(?:\|([^{}\|]*))?}}$/s;
+                result_string = result_string.replace(new RegExp(self.VARIABLE_REGEX.source, 'gs'), (match) => {
+                    const dm = decoder.exec(match);
+                    if (!dm) {
+                        return match;
                     }
-                    break;
-                case "replace":
-                    result_string = result_string.replace(self.VARIABLE_DECODER_REGEX, options.replace_pattern);
-                    break;
+                    const var_name = dm[1].trim();
+                    const filter_name = dm[2] !== undefined ? dm[2].trim() : '';
+                    return opts.replace_pattern.replace(/\$1|\$2/g, (token) => (token === '$1' ? var_name : filter_name));
+                });
+                break;
             }
         }
         return result_string;
@@ -117,55 +101,67 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Parse given path content and replace the included variables by the given variables
+     * Parse given file content and replace the included variables by the given variables.
      *
-     * @param {string} path to file to parse
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
-     * @param {function} options.success only affects when running inside a browser. If given, the file of the given path will be requested asynchronous and the parsed string will be passed to this function.
-     * @param {boolean} options.write write parsed content of the file directly into the file. Only available when running by node js.
-     * @returns {string|null} parsed string. In case of given 'success' parameter, the success() function will be called as callback and this function will return null instead.
+     * In Node.js, reads the file synchronously from the filesystem (and writes back when `options.write` is `true`).
+     * In a browser, issues an `XMLHttpRequest` `GET` request (synchronous unless `options.success` callback is provided).
+     *
+     * @example
+     * // Node.js
+     * CurlyBracketParser.parseFile('./template.txt', { title: 'Welcome' }); // => "Hello Welcome"
+     *
+     * @example
+     * // Browser (async)
+     * CurlyBracketParser.parseFile('/template.txt', { title: 'Welcome' }, {
+     *     success: (parsed) => console.log(parsed)
+     * }); // => null
+     *
+     * @param {string} path path or URL to file to parse
+     * @param {Object<string, *>} [variables={}] map of variable names to values
+     * @param {Object|'throw'|'keep'|'replace'} [options] parse and file options
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'`
+     * @param {function|null} [options.success=null] browser-only async callback receiving the parsed string
+     * @param {boolean} [options.write=false] Node-only flag to overwrite the file with parsed output
+     * @throws {FileNotRetrievedError} in browser when the GET request fails
+     * @returns {string|null} parsed string, or `null` when an async `success` callback is used in a browser
      */
     static parseFile(path, variables = {}, options = {
-        unresolved_vars: "throw",
-        replace_pattern: "##$1##",
+        unresolved_vars: 'throw',
+        replace_pattern: '##$1##',
         success: null,
         write: false
     }) {
         const self = CurlyBracketParser;
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##", success: null, write: false
-        }
-        options = options ? options : {};
-        options = Object.assign(default_options, options);
+        const opts = Object.assign(
+            { unresolved_vars: 'throw', replace_pattern: '##$1##', success: null, write: false },
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {})
+        );
         variables = variables || {};
         if (self._runByNode()) {
-            const fs = require("fs");
+            const fs = require('fs');
             const file_content = fs.readFileSync(path, 'utf-8').toString();
-            const parsed_content = self.parse(file_content, variables, options);
-            if (options.write) {
+            const parsed_content = self.parse(file_content, variables, opts);
+            if (opts.write) {
                 fs.writeFileSync(path, parsed_content);
             }
             return parsed_content;
         } else if (self._runByBrowser()) {
             const error_message = `Could not retrieve file '${path}' by GET.`;
-            if (options.success && typeof options.success === 'function') {
+            if (opts.success && typeof opts.success === 'function') {
                 // async
                 const request = new XMLHttpRequest();
                 request.open('GET', path, true);
-                request.onload = function (e) {
-                    if (request.readyState === 4) {
-                        if (request.status === 200) {
-                            const parsed_content = self.parse(request.responseText, variables, options);
-                            options.success(parsed_content);
-                        } else {
-                            throw new FileNotRetrievedError(error_message + "\n" + request.statusText);
-                        }
+                request.onload = function () {
+                    if (request.status === 200) {
+                        const parsed_content = self.parse(request.responseText, variables, opts);
+                        opts.success(parsed_content);
                     } else {
-                        throw new FileNotRetrievedError(error_message);
+                        throw new FileNotRetrievedError(error_message + '\n' + request.statusText);
                     }
+                };
+                request.onerror = function () {
+                    throw new FileNotRetrievedError(error_message);
                 };
                 request.send(null);
                 return null;
@@ -175,77 +171,133 @@ class CurlyBracketParser {
                 request.open('GET', path, false);
                 request.send(null);
                 if (request.status === 200) {
-                    return self.parse(request.responseText, variables, options);
+                    return self.parse(request.responseText, variables, opts);
                 } else {
-                    throw new FileNotRetrievedError(error_message + "\n" + request.statusText);
+                    throw new FileNotRetrievedError(error_message + '\n' + request.statusText);
                 }
             }
         }
+        return null;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Parse given path content and replace the included variables by the given variables
-     * Alias method of .parseFile with option write: true
+     * Parse given file content and write the parsed result back into the file.
+     * Alias of `.parseFile` with `write: true` (does not mutate the caller's `options` object).
      *
-     * Only available when running on node js (not in browser)
+     * Only available in Node.js (throws an `Error` in browsers).
      *
-     * @param {string} path to file to parse
-     * @param {Object<string, string>} variables <key <-> value>
-     * @param {Object} options
-     * @param {('throw'|'keep'|'replace')} options.unresolved_vars 'throw', 'keep', 'replace' => define how to act when unresolved variables within the string are found.
-     * @param {string} options.replace_pattern pattern used when param unresolved_vars is set to 'replace'. You can include the var name $1 and filter $2. Empty string to remove unresolved variables.
-     * @returns {string|null} parsed string. In case of given 'success' parameter, the success() function will be called as callback and this function will return null instead.
+     * @example
+     * // Node.js only
+     * CurlyBracketParser.parseFileWrite('./template.txt', { title: 'Welcome' }); // => "Hello Welcome"
+     *
+     * @param {string} path path to file to parse and overwrite
+     * @param {Object<string, *>} [variables={}] map of variable names to values
+     * @param {Object|'throw'|'keep'|'replace'} [options={ unresolved_vars: 'throw', replace_pattern: '##$1##' }] parse options
+     * @param {('throw'|'keep'|'replace')} [options.unresolved_vars='throw'] define how to act when unresolved variables remain
+     * @param {string} [options.replace_pattern='##$1##'] pattern used when `unresolved_vars` is `'replace'`
+     * @throws {Error} when called in a browser
+     * @returns {string} parsed string written to the file
      */
-    static parseFileWrite(path, variables = {}, options = {unresolved_vars: "throw", replace_pattern: "##$1##"}) {
+    static parseFileWrite(path, variables = {}, options = { unresolved_vars: 'throw', replace_pattern: '##$1##' }) {
         const self = CurlyBracketParser;
-        options = options ? options : {};
-        options.write = true;
-        if (self._runByNode()) {
-            return self.parseFile(path, variables, options);
-        } else {
-            throw "This method can only be run on node js, not in browser.";
+        if (!self._runByNode()) {
+            throw new Error('This method can only be run on node js, not in browser.');
         }
+        const write_options = Object.assign(
+            {},
+            typeof options === 'string' ? { unresolved_vars: options } : (options || {}),
+            { write: true }
+        );
+        return self.parseFile(path, variables, write_options);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Register your custom filter to the filter list
+     * Register a custom filter function.
      *
-     * @param {string} name
-     * @param {function} filter_function
-     * @param {Object} options
-     * @param {boolean} options.raise_on_exist raise exception if filter does already exist, default: true
-     * @throws {FilterAlreadyRegisteredError} if filter does already exist
+     * By default, registering a filter name that already exists (custom or built-in LuckyCase filter)
+     * throws `FilterAlreadyRegisteredError`.
+     * - Pass `{ raise_on_exist: false }` for idempotent registration (keeps the existing filter without throwing).
+     * - Pass `{ overwrite: true }` to replace an existing filter without throwing.
+     *
+     * @example
+     * CurlyBracketParser.registerFilter('shout', (val) => String(val).toUpperCase() + '!');
+     * CurlyBracketParser.parse('{{word|shout}}', { word: 'hi' }); // => "HI!"
+     *
+     * @example
+     * // Idempotent registration (keeps existing filter)
+     * CurlyBracketParser.registerFilter('shout', (val) => val, { raise_on_exist: false });
+     *
+     * @example
+     * // Explicit overwrite
+     * CurlyBracketParser.registerFilter('shout', (val) => String(val) + '!!!', { overwrite: true });
+     *
+     * @param {string} name filter name
+     * @param {function} filter_function transformation callback `(value) => result`
+     * @param {Object} [options={ raise_on_exist: true, overwrite: false }] registration options
+     * @param {boolean} [options.raise_on_exist=true] throw `FilterAlreadyRegisteredError` if filter already exists (ignored when `overwrite` is `true`)
+     * @param {boolean} [options.overwrite=false] overwrite an existing filter without throwing
+     * @throws {TypeError} if `filter_function` is not a function
+     * @throws {FilterAlreadyRegisteredError} if filter exists and neither `overwrite: true` nor `raise_on_exist: false` is set
      */
-    static registerFilter(name, filter_function, options = {raise_on_exist: true}) {
+    static registerFilter(name, filter_function, options = { raise_on_exist: true, overwrite: false }) {
         const self = CurlyBracketParser;
+        if (typeof filter_function !== 'function') {
+            throw new TypeError(`Given parameter 'filter_function' must be of type 'function'. It is of type '${typeof filter_function}'.`);
+        }
+        const opts = Object.assign({ raise_on_exist: true, overwrite: false }, options || {});
         if (self.isValidFilter(name)) {
-            throw new FilterAlreadyRegisteredError(`The given filter name '${name}' is already registered`);
-        } else {
-            if (typeof filter_function === 'function') {
+            if (opts.overwrite) {
                 self.registered_filters[name] = filter_function;
-            } else {
-                throw `Given parameter 'filter_function' must be of type 'function'. It is of type '${typeof filter_function}'.`;
+            } else if (opts.raise_on_exist !== false) {
+                throw new FilterAlreadyRegisteredError(`The given filter name '${name}' is already registered`);
             }
+        } else {
+            self.registered_filters[name] = filter_function;
         }
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Process the given value with the given filter
+     * Unregister / remove a previously registered custom filter.
      *
-     * @param {string} name of the filter to apply on the value, e.g. {{var_name|my_filter_name}}
-     * @param {string} value string to apply the specified filter on
+     * @example
+     * CurlyBracketParser.registerFilter('temp', (v) => v);
+     * CurlyBracketParser.unregisterFilter('temp'); // => true
+     * CurlyBracketParser.unregisterFilter('temp'); // => false
+     *
+     * @param {string} name name of the custom filter
+     * @returns {boolean} `true` if the custom filter existed and was removed, `false` otherwise
+     */
+    static unregisterFilter(name) {
+        const self = CurlyBracketParser;
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
+            delete self.registered_filters[name];
+            return true;
+        }
+        return false;
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Process the given value with the given filter.
+     *
+     * @example
+     * CurlyBracketParser.processFilter('snake_case', 'HelloWorld'); // => "hello_world"
+     *
+     * @param {string} name name of the filter to apply
+     * @param {*} value value to apply the filter on
      * @throws {InvalidFilterError} if the given filter name is invalid
-     * @returns {string} converted string with applied filter
+     * @returns {*} converted value with applied filter
      */
     static processFilter(name, value) {
         const self = CurlyBracketParser;
-        if (self.registered_filters[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
             return self.registered_filters[name](value);
         } else if (typeof LuckyCase !== 'undefined' && self.VALID_DEFAULT_FILTERS().includes(LuckyCase.toUpperCase(name)) && LuckyCase.isValidCaseType(LuckyCase.toUpperCase(name))) {
             return LuckyCase.convertCase(value, LuckyCase.toUpperCase(name));
@@ -258,7 +310,10 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Retrieve array with valid filters
+     * Retrieve deduplicated array with valid filter names (built-in LuckyCase filters and custom filters).
+     *
+     * @example
+     * CurlyBracketParser.validFilters().includes('snake_case'); // => true
      *
      * @returns {Array<string>}
      */
@@ -266,96 +321,119 @@ class CurlyBracketParser {
         const self = CurlyBracketParser;
         const default_filters = self.VALID_DEFAULT_FILTERS();
         const registered_filters = Object.keys(self.registered_filters);
-        const default_filters_lower_case = self.VALID_DEFAULT_FILTERS().map((e) => {
-            return e.toLocaleLowerCase();
-        });
-        return default_filters.concat(registered_filters).concat(default_filters_lower_case);
+        const default_filters_lower_case = default_filters.map((e) => e.toLocaleLowerCase());
+        return Array.from(new Set(default_filters.concat(registered_filters).concat(default_filters_lower_case)));
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if a given filter is valid
+     * Check if a given filter name is valid (registered custom filter or case-insensitive LuckyCase default filter).
      *
-     * @param {string} name
-     * @returns {boolean} true if filter exists, otherwise false
+     * @example
+     * CurlyBracketParser.isValidFilter('snake_case'); // => true
+     * CurlyBracketParser.isValidFilter('Snake_Case'); // => true
+     * CurlyBracketParser.isValidFilter('nonexistent'); // => false
+     *
+     * @param {string} name filter name to check
+     * @returns {boolean} `true` if filter exists, otherwise `false`
      */
     static isValidFilter(name) {
         const self = CurlyBracketParser;
-        return self.validFilters().includes(name);
+        if (Object.prototype.hasOwnProperty.call(self.registered_filters, name)) {
+            return true;
+        }
+        return typeof LuckyCase !== 'undefined' && self.VALID_DEFAULT_FILTERS().includes(LuckyCase.toUpperCase(name));
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Register a default variable to be replaced automatically by the given block value in future
-     * If the variable exists already, it will throw an VariableAlreadyRegisteredError
+     * Register a default variable whose function is evaluated automatically when not overridden by `variables`.
+     * If the variable already exists and `overwrite` is not `true`, throws `VariableAlreadyRegisteredError`.
      *
-     * @param {string} name of the default var
+     * @example
+     * CurlyBracketParser.registerDefaultVar('app_version', () => '1.0.0');
+     * CurlyBracketParser.parse('v{{app_version}}'); // => "v1.0.0"
+     *
+     * @example
+     * CurlyBracketParser.registerDefaultVar('app_version', () => '2.0.0', { overwrite: true });
+     * CurlyBracketParser.parse('v{{app_version}}'); // => "v2.0.0"
+     *
+     * @param {string} name name of the default variable
      * @param {function} var_function function returning the variable value
-     * @param {Object} options
-     * @param {boolean} options.overwrite explicitly overwrite an existing default var without throwing an execption
-     * @returns {function} var_function
+     * @param {Object} [options={ overwrite: false }] registration options
+     * @param {boolean} [options.overwrite=false] explicitly overwrite an existing default var without throwing
+     * @throws {TypeError} if `var_function` is not a function
+     * @throws {VariableAlreadyRegisteredError} if variable already exists and `overwrite` is not `true`
+     * @returns {function} `var_function`
      */
-    static registerDefaultVar(name, var_function, options = {overwrite: false}) {
+    static registerDefaultVar(name, var_function, options = { overwrite: false }) {
         const self = CurlyBracketParser;
-        options = options ? options : {};
-        const default_options = {
-            unresolved_vars: "throw", replace_pattern: "##$1##"
+        if (typeof var_function !== 'function') {
+            throw new TypeError(`Given parameter 'var_function' must be of type 'function'. It is of type '${typeof var_function}'.`);
         }
-        options = Object.assign(default_options, options);
-        if (self.isRegisteredDefaultVar(name) && options.overwrite === false) {
+        const opts = Object.assign({ overwrite: false }, options || {});
+        if (self.isRegisteredDefaultVar(name) && !opts.overwrite) {
             const error_message = `The given variable name '${name}' is already registered. If you want to override that variable explicitly, use option 'overwrite: true'!`;
-            throw new VariableAlreadyRegisteredError(error_message)
-        } else {
-            if (typeof var_function === 'function') {
-                return self.registered_default_vars[name] = var_function;
-            } else {
-                throw `Given parameter 'var_function' must be of type 'function'. It is of type '${typeof var_function}'.`;
-            }
+            throw new VariableAlreadyRegisteredError(error_message);
         }
+        self.registered_default_vars[name] = var_function;
+        return var_function;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return the given default variable by returning the result of its function
+     * Return the current value of a registered default variable by invoking its callback.
      *
-     * @param {string} name
-     * @returns {string} the result of the given default variable function
+     * @example
+     * CurlyBracketParser.registerDefaultVar('greeting', () => 'hello');
+     * CurlyBracketParser.processDefaultVar('greeting'); // => "hello"
+     *
+     * @param {string} name name of the registered default variable
+     * @throws {InvalidVariableError} if the default variable is not registered
+     * @returns {*} the result of the registered default variable function
      */
     static processDefaultVar(name) {
         const self = CurlyBracketParser;
-        if (self.registered_default_vars[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_default_vars, name)) {
             return self.registered_default_vars[name]();
-        } else {
-            const error_message = `Invalid default variable '${name}'. Valid registered default variables are: ${Object.keys(self.registered_default_vars).join(' ')}`;
-            throw new InvalidVariableError(error_message);
         }
+        const error_message = `Invalid default variable '${name}'. Valid registered default variables are: ${Object.keys(self.registered_default_vars).join(' ')}`;
+        throw new InvalidVariableError(error_message);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Unregister / remove an existing default variable
+     * Unregister / remove an existing default variable.
      *
-     * @param {string} name of the variable
-     * @returns {boolean} true if variable existed and was unregistered, false if it didn't exist
+     * @example
+     * CurlyBracketParser.registerDefaultVar('temp', () => 'val');
+     * CurlyBracketParser.unregisterDefaultVar('temp'); // => true
+     * CurlyBracketParser.unregisterDefaultVar('temp'); // => false
+     *
+     * @param {string} name name of the variable
+     * @returns {boolean} `true` if variable existed and was unregistered, `false` otherwise
      */
     static unregisterDefaultVar(name) {
         const self = CurlyBracketParser;
-        if (self.registered_default_vars[name]) {
+        if (Object.prototype.hasOwnProperty.call(self.registered_default_vars, name)) {
             delete self.registered_default_vars[name];
             return true;
-        } else {
-            return false;
         }
+        return false;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return an array of registered default variables
+     * Return an array of registered default variable names.
+     *
+     * @example
+     * CurlyBracketParser.registerDefaultVar('env', () => 'prod');
+     * CurlyBracketParser.registeredDefaultVars(); // => ["env"]
      *
      * @returns {Array<string>}
      */
@@ -367,26 +445,31 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if the given variable is a registered default variable
+     * Check if the given variable is a registered default variable.
      *
-     * @param {string} name of the variable
-     * @returns {boolean} true if variable is registered, otherwise false
+     * @example
+     * CurlyBracketParser.registerDefaultVar('env', () => 'prod');
+     * CurlyBracketParser.isRegisteredDefaultVar('env'); // => true
+     * CurlyBracketParser.isRegisteredDefaultVar('other'); // => false
+     *
+     * @param {string} name name of the variable
+     * @returns {boolean} `true` if variable is registered, otherwise `false`
      */
     static isRegisteredDefaultVar(name) {
         const self = CurlyBracketParser;
-        return self.registeredDefaultVars().includes(name);
+        return Object.prototype.hasOwnProperty.call(self.registered_default_vars, name);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Return a object containing separated name and filter of a variable
+     * Return an object containing separated `name` and `filter` of a single variable token.
      *
      * @example
-     #   '{{var_name|filter_name}}' => { name: 'var_name', filter: 'filter_name' }
+     * CurlyBracketParser.decodeVariable('{{var_name|filter_name}}'); // => { name: 'var_name', filter: 'filter_name' }
      *
-     * @param {string} variable string to scan
-     * @returns {Object} name, filter
+     * @param {string} variable variable token string to decode
+     * @returns {{ name: string, filter: (string|null) }|undefined} decoded variable object, or `undefined` if none matched
      */
     static decodeVariable(variable) {
         const self = CurlyBracketParser;
@@ -396,25 +479,24 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Scans the given url for variables with pattern '{{var|optional_filter}}'
+     * Scan the given string for variables matching `{{var|optional_filter}}` and return their decoded names and filters.
      *
      * @example
-     #   'The variable {{my_var|my_filter}} is inside this string' => [{ name: "my_var", filter: "my_filter"}]
+     * CurlyBracketParser.decodedVariables('The {{my_var|my_filter}} is here'); // => [{ name: 'my_var', filter: 'my_filter' }]
      *
-     * @param {string} string to scan
-     * @returns {Array<Object>} array of variable names and its filters
+     * @param {string} string string to scan
+     * @returns {Array<{ name: string, filter: (string|null) }>} array of decoded variable objects
      */
     static decodedVariables(string) {
         const self = CurlyBracketParser;
-        let variables = [];
-        self.VARIABLE_DECODER_REGEX.lastIndex = 0;
+        const variables = [];
+        const decoder = new RegExp(self.VARIABLE_DECODER_REGEX.source, 'gsm');
         while (true) {
-            const res = self.VARIABLE_DECODER_REGEX.exec(string);
+            const res = decoder.exec(string);
             if (res) {
-                let val = {name: res[1].trim(), filter: res[2].trim() !== '' ? res[2].trim() : null};
-                variables.push(val);
+                const raw_filter = res[2] !== undefined ? res[2].trim() : '';
+                variables.push({ name: res[1].trim(), filter: raw_filter !== '' ? raw_filter : null });
             } else {
-                self.VARIABLE_DECODER_REGEX.lastIndex = 0;
                 break;
             }
         }
@@ -424,41 +506,53 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Scans the given url for variables with pattern '{{var|optional_filter}}'
+     * Scan the given string for raw variable tokens matching `{{...}}`.
      *
-     * @param {string} string to scan
-     * @returns {Array<string>} array of variable names and its filters
+     * @example
+     * CurlyBracketParser.variables('Hello {{name|pascal_case}} and {{age}}'); // => ["{{name|pascal_case}}", "{{age}}"]
+     * CurlyBracketParser.variables('No vars here'); // => []
+     *
+     * @param {string} string string to scan
+     * @returns {Array<string>} array of raw variable tokens (empty array when none match)
      */
     static variables(string) {
         const self = CurlyBracketParser;
-        return string.match(self.VARIABLE_REGEX).flat();
+        return string.match(self.VARIABLE_REGEX) || [];
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if any variable is included in the given string
+     * Check if any variable token is included in the given string.
      *
-     * @param {string} string name of variable to check for
-     * @returns {boolean} true if any variable is included in the given string, otherwise false
+     * @example
+     * CurlyBracketParser.isAnyVariableIncluded('Hello {{name}}'); // => true
+     * CurlyBracketParser.isAnyVariableIncluded('Hello world'); // => false
+     *
+     * @param {string} string string to inspect
+     * @returns {boolean} `true` if any variable is included, otherwise `false`
      */
     static isAnyVariableIncluded(string) {
         const self = CurlyBracketParser;
-        return string.match(self.VARIABLE_REGEX) !== null
+        return string.match(self.VARIABLE_REGEX) !== null;
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if one of the given variable names is included in the given string
+     * Check if at least one of the given variable names is included in the given string.
      *
-     * @param variable_names
-     * @param {string} string name of variable to check for
-     * @returns {boolean} true if one given variable name is included in given the string, otherwise false
+     * @example
+     * CurlyBracketParser.includesOneVariableOf(['name', 'id'], 'Hello {{name}}'); // => true
+     * CurlyBracketParser.includesOneVariableOf(['age'], 'Hello {{name}}'); // => false
+     *
+     * @param {Array<string>} variable_names candidate variable names to check
+     * @param {string} string string to inspect
+     * @returns {boolean} `true` if one of `variable_names` is included, otherwise `false`
      */
     static includesOneVariableOf(variable_names, string) {
         const self = CurlyBracketParser;
-        for (let val of self.decodedVariables(string)) {
+        for (const val of self.decodedVariables(string)) {
             if (variable_names.includes(val.name)) {
                 return true;
             }
@@ -469,36 +563,146 @@ class CurlyBracketParser {
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Replace all search matches with replace variable
+     * Single-pass recursive parser tracking active variables per call branch for cycle detection.
+     *
+     * @param {string} string
+     * @param {Object<string, *>} variables
+     * @param {{ unresolved_vars: string, replace_pattern: string }} opts
+     * @param {Set<string>} active_vars
+     * @returns {string}
+     * @private
+     */
+    static _parseRecursive(string, variables, opts, active_vars) {
+        const self = CurlyBracketParser;
+        if (!self.isAnyVariableIncluded(string)) {
+            return string;
+        }
+        const single_decoder = /^{{([^{}\|]*)(?:\|([^{}\|]*))?}}$/s;
+        return string.replace(new RegExp(self.VARIABLE_REGEX.source, 'gs'), (match) => {
+            const decoded_match = single_decoder.exec(match);
+            if (!decoded_match) {
+                return match;
+            }
+            const raw_name = decoded_match[1].trim();
+            const raw_filter = decoded_match[2] !== undefined ? decoded_match[2].trim() : '';
+            const filter = raw_filter !== '' ? raw_filter : null;
+            const name = raw_name === '' ? "''" : raw_name;
+
+            let value = null;
+            let resolved = false;
+            let cycle_key = null;
+
+            if (name.length >= 2 && ((name.startsWith("'") && name.endsWith("'")) || (name.startsWith('"') && name.endsWith('"')))) {
+                value = name.substring(1, name.length - 1);
+                resolved = true;
+            } else if (self._isNumberLiteral(name)) {
+                value = Number(name.replace(/_/g, ''));
+                resolved = true;
+            } else if (Object.prototype.hasOwnProperty.call(variables, name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(variables[name]);
+                resolved = true;
+            } else if (self._isTreeVariableString(name) && self._hasTreeProperty(variables, name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(self._extractTreeVariable(variables, name));
+                resolved = true;
+            } else if (self.isRegisteredDefaultVar(name)) {
+                cycle_key = name;
+                value = self._normalizeEmptyValue(self.processDefaultVar(name));
+                resolved = true;
+            }
+
+            if (!resolved) {
+                return match;
+            }
+
+            if (cycle_key !== null) {
+                if (active_vars.has(cycle_key)) {
+                    throw new CircularReferenceError('Circular reference: ' + match);
+                }
+                if (typeof value === 'string' && self.isAnyVariableIncluded(value)) {
+                    active_vars.add(cycle_key);
+                    try {
+                        value = self._parseRecursive(value, variables, opts, active_vars);
+                    } finally {
+                        active_vars.delete(cycle_key);
+                    }
+                    if (opts.unresolved_vars === 'throw' && self.isAnyVariableIncluded(value)) {
+                        throw new UnresolvedVariablesError(`There are unresolved variables in the given string: ${self.variables(value)}`);
+                    }
+                }
+            }
+
+            if (filter) {
+                value = self.processFilter(filter, value);
+            }
+            return (value === undefined || value === null) ? '' : String(value);
+        });
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Check if `name` is a valid embedded numeric literal (decimal, underscore-separated, or hex) without using `eval()`.
+     *
+     * @param {string} name
+     * @returns {boolean}
+     * @private
+     */
+    static _isNumberLiteral(name) {
+        return /^(?:(?:0|[1-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.[0-9](?:_?[0-9])*|0[xX][0-9A-Fa-f]+)$/.test(name);
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Convert empty sentinel values (`undefined`, `NaN`, `null`, `Infinity`) into `''`.
+     *
+     * @param {*} value
+     * @returns {*}
+     * @private
+     */
+    static _normalizeEmptyValue(value) {
+        if (Typifier.isUndefined(value) || Typifier.isNaN(value) || Typifier.isNull(value) || Typifier.isInfinity(value)) {
+            return '';
+        }
+        return value;
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Replace all search matches with replace variable.
      *
      * @param {string} string
      * @param {string} search
-     * @param {string} replace
+     * @param {*} replace
      * @returns {string} resulting string
      * @private
      */
     static _replaceAll(string, search, replace) {
-        return string.split(search).join(replace);
+        const replacement = (replace === undefined || replace === null) ? '' : String(replace);
+        return string.split(search).join(replacement);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if this javascript is running in node js
+     * Check if this JavaScript is running in Node.js.
      *
-     * @returns {boolean} true if running with node js (not browser)
+     * @returns {boolean} `true` if running in Node.js (not browser)
      * @private
      */
     static _runByNode() {
-        return (typeof module !== 'undefined' && module.exports);
+        return Boolean(typeof module !== 'undefined' && module.exports);
     }
 
     //----------------------------------------------------------------------------------------------------
 
     /**
-     * Check if this javascript is running in a browser
+     * Check if this JavaScript is running in a browser.
      *
-     * @returns {boolean} true if running with browser
+     * @returns {boolean} `true` if running in a browser
      * @private
      */
     static _runByBrowser() {
@@ -510,63 +714,74 @@ class CurlyBracketParser {
 
     /**
      * Check if the given string is a valid tree variable string.
-     * That means it must include at least one dot, that must be prepended and appended by a character.
-     *
-     * @example
-     *  "person.data.first_name"
-     *  => true
+     * Must include at least one dot preceded and followed by non-dot characters.
      *
      * @param {string} name
-     * @param {{ throw_error_on_false: boolean }} options
+     * @param {{ throw_error_on_false: boolean }} [options={ throw_error_on_false: false }]
      * @returns {boolean}
      * @private
      */
     static _isTreeVariableString(name, options = { throw_error_on_false: false }) {
-        const tree_variable_string_regex = /^[^\.]([^\.]*\.[^\.]+)+$/i;
-        const is_valid = !!name.trim().match(tree_variable_string_regex);
-        if(!is_valid && options && options.throw_error_on_false) {
+        const is_valid = /^[^.]+(\.[^.]+)+$/.test(name.trim());
+        if (!is_valid && options && options.throw_error_on_false) {
             throw new InvalidTreeVariableStringError(name);
         }
         return is_valid;
     }
 
+    //----------------------------------------------------------------------------------------------------
+
     /**
-     * Extract variable value by tree variable string
-     *
-     * @example
-     * function ({person: { data: { first_name: 'John'}}}, 'person.data.first_name')
-     *  => 'John'
+     * Safely look up a nested tree property without throwing on missing paths or `null`/`undefined`/`Object.create(null)` values.
      *
      * @param {Object} variables
      * @param {string} name
-     * @returns {any}
+     * @returns {{ found: boolean, value: * }}
+     * @private
+     */
+    static _lookupTreeProperty(variables, name) {
+        const self = CurlyBracketParser;
+        const trimmed = name.trim();
+        self._isTreeVariableString(trimmed, { throw_error_on_false: true });
+        const levels = trimmed.split('.');
+        let dig_value = variables;
+        for (let i = 0; i < levels.length; ++i) {
+            if (dig_value === null || dig_value === undefined || (typeof dig_value !== 'object' && typeof dig_value !== 'function')) {
+                return { found: false, value: undefined };
+            }
+            if (!Object.prototype.hasOwnProperty.call(dig_value, levels[i])) {
+                return { found: false, value: undefined };
+            }
+            dig_value = dig_value[levels[i]];
+        }
+        return { found: true, value: dig_value };
+    }
+
+    //----------------------------------------------------------------------------------------------------
+
+    /**
+     * Extract variable value by tree variable string.
+     *
+     * @param {Object} variables
+     * @param {string} name
+     * @throws {InvalidTreeVariableStringError} if `name` is not a valid tree variable path
+     * @throws {TreeVariableNotFoundError} if the tree variable does not exist
+     * @returns {*}
      * @private
      */
     static _extractTreeVariable(variables, name) {
         const self = CurlyBracketParser;
-        self._isTreeVariableString(name, { throw_error_on_false: true });
-        const levels = name.split('.');
-        let dig_value = variables;
-        for(let i = 0; i < levels.length; ++i) {
-            if(dig_value.hasOwnProperty(levels[i])) {
-                dig_value = dig_value[levels[i]];
-            } else {
-                throw new TreeVariableNotFoundError(`Tree variable not found: '${name}'`);
-            }
+        const result = self._lookupTreeProperty(variables, name);
+        if (!result.found) {
+            throw new TreeVariableNotFoundError(`Tree variable not found: '${name}'`);
         }
-        return dig_value;
+        return result.value;
     }
 
+    //----------------------------------------------------------------------------------------------------
+
     /**
-     * Check if the given tree property is defined
-     *
-     * @example
-     *   ({ first: { second: 123 } }, 'first.second')
-     *   => true
-     *
-     * @example
-     *  ({ first: { second: 123 } }, 'first.does.not.exist')
-     *   => false
+     * Check if the given tree property is defined.
      *
      * @param {Object} variables
      * @param {string} name
@@ -575,17 +790,7 @@ class CurlyBracketParser {
      */
     static _hasTreeProperty(variables, name) {
         const self = CurlyBracketParser;
-        self._isTreeVariableString(name, { throw_error_on_false: true });
-        try {
-            self._extractTreeVariable(variables, name);
-            return true;
-        } catch(e) {
-            if(e instanceof TreeVariableNotFoundError) {
-                return false;
-            } else {
-                throw e;
-            }
-        }
+        return self._lookupTreeProperty(variables, name).found;
     }
 }
 
@@ -593,13 +798,13 @@ class CurlyBracketParser {
  * @type {string}
  * @private
  */
-CurlyBracketParser._version = "1.3.5";
+CurlyBracketParser._version = '1.4.0';
 
 CurlyBracketParser.registered_filters = {};
 CurlyBracketParser.registered_default_vars = {};
 
 // constants for formats
-CurlyBracketParser.VARIABLE_DECODER_REGEX = /{{([^{}\|]*)\|?([^{}\|]*)}}/gsm;
+CurlyBracketParser.VARIABLE_DECODER_REGEX = /{{([^{}\|]*)(?:\|([^{}\|]*))?}}/gsm;
 CurlyBracketParser.VARIABLE_REGEX = /{{[^{}]*}}/gsm;
 CurlyBracketParser.VALID_DEFAULT_FILTERS = () => {
     if (typeof LuckyCase !== 'undefined') {
@@ -607,9 +812,17 @@ CurlyBracketParser.VALID_DEFAULT_FILTERS = () => {
     } else {
         return [];
     }
+};
+
+
+
+
+class CircularReferenceError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "CircularReferenceError";
+    }
 }
-
-
 
 
 class FileNotRetrievedError extends Error {
